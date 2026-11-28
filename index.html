@@ -157,28 +157,39 @@
       gap: 10px;
     }
 
-    .merchant-bar {
+    /* Recuadro con botón desplegable integrado a la derecha */
+    .combo-box {
+      position: relative;
       display: flex;
-      gap: 8px;
-      align-items: stretch;
-      margin-bottom: 8px;
-    }
-
-    .merchant-bar input {
-      flex: 1;
-      margin-bottom: 0;
-    }
-
-    .btn-suggest {
-      background: var(--soft);
-      color: var(--primary-dark);
+      align-items: center;
       border: 1px solid #b9c9de;
       border-radius: 10px;
-      padding: 0 12px;
-      font-weight: 800;
-      font-size: 0.84rem;
+      background: #fff;
+      margin-bottom: 8px;
+      overflow: hidden;
+    }
+
+    .combo-box input {
+      border: none;
+      margin-bottom: 0;
+      padding-right: 42px;
+      flex: 1;
+      outline: none;
+    }
+
+    .combo-caret {
+      position: absolute;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      width: 38px;
+      border: none;
+      border-left: 1px solid #d8e2ef;
+      background: var(--soft);
+      color: var(--primary-dark);
+      font-weight: 900;
+      font-size: 0.95rem;
       cursor: pointer;
-      white-space: nowrap;
     }
 
     .suggestions-panel {
@@ -212,10 +223,6 @@
       cursor: pointer;
     }
 
-    .chip-btn:active {
-      background: var(--soft);
-    }
-
     label {
       display: block;
       font-size: 0.82rem;
@@ -225,7 +232,7 @@
       text-transform: uppercase;
     }
 
-    input, textarea {
+    input, select, textarea {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid #b9c9de;
@@ -286,6 +293,12 @@
       margin-top: 8px;
     }
 
+    .tx-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+    }
+
     .tx-item {
       border: 1px solid var(--border);
       border-radius: 12px;
@@ -300,6 +313,17 @@
       font-weight: 800;
       font-size: 0.96rem;
     }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 800;
+    }
+
+    .badge-tc { background: #e3f2fd; color: #0d47a1; }
+    .badge-ef { background: #e8f5e9; color: #1b5e20; }
 
     .receipt-img {
       width: 100%;
@@ -351,13 +375,14 @@
 <div class="toast" id="toast"></div>
 
 <script>
-  const STORAGE_KEY = 'mini_app_gastos_manual_v4';
+  const STORAGE_KEY = 'mini_app_gastos_manual_v5';
   const MAX_MONTHS = 6;
 
   let expenses = deduplicateAndPrune(loadExpenses());
   let currentView = 'home';
   window._pendingExpenseId = null;
   window._isSaving = false;
+  window._savedCurrentForm = false;
 
   function getCutoffDateStr() {
     const d = new Date();
@@ -375,7 +400,10 @@
       const key = item.id !== undefined && item.id !== null ? String(item.id) : JSON.stringify(item);
       if (seenIds.has(key)) continue;
       seenIds.add(key);
-      result.push(item);
+      result.push({
+        ...item,
+        method: item.method === 'tarjeta' ? 'tarjeta' : 'efectivo'
+      });
     }
     return result;
   }
@@ -409,6 +437,7 @@
 
   function goHome() {
     window._pendingExpenseId = null;
+    window._savedCurrentForm = false;
     nav('home');
   }
 
@@ -421,7 +450,7 @@
       home: 'MENÚ PRINCIPAL • ÚLTIMOS 6 MESES',
       add: 'REGISTRAR FACTURA (MANUAL)',
       query: 'CONSULTAR FACTURA',
-      range: 'CONSULTAR POR FECHAS Y PDF',
+      history: 'HISTORIAL POR RANGO Y PDF',
       compare: 'VERSUS POR FECHAS EDITABLES',
       delete: 'ELIMINAR FACTURAS'
     };
@@ -504,7 +533,7 @@
     if (currentView === 'home') return renderHome(container);
     if (currentView === 'add') return renderAdd(container);
     if (currentView === 'query') return renderQuery(container);
-    if (currentView === 'range') return renderRange(container);
+    if (currentView === 'history') return renderHistory(container);
     if (currentView === 'compare') return renderCompare(container);
     if (currentView === 'delete') return renderDelete(container);
   }
@@ -514,7 +543,7 @@
       '<div class="grid-menu">',
         '<div class="tile" onclick="nav(\'add\')"><div class="tile-icon">✍️</div><div class="tile-label">Registrar Factura</div></div>',
         '<div class="tile" onclick="nav(\'query\')"><div class="tile-icon">🔍</div><div class="tile-label">Consultar Factura</div></div>',
-        '<div class="tile" onclick="nav(\'range\')"><div class="tile-icon">📅</div><div class="tile-label">Fechas y PDF</div></div>',
+        '<div class="tile" onclick="nav(\'history\')"><div class="tile-icon">📅</div><div class="tile-label">Historial y PDF</div></div>',
         '<div class="tile" onclick="nav(\'compare\')"><div class="tile-icon">⚖️</div><div class="tile-label">Versus Fechas</div></div>',
         '<div class="tile wide danger-tile" onclick="nav(\'delete\')"><div class="tile-icon">🗑️</div><div class="tile-label">Eliminar Facturas</div></div>',
       '</div>',
@@ -527,6 +556,8 @@
   function renderAdd(el) {
     const today = getTodayStr();
     window._pendingExpenseId = null;
+    window._savedCurrentForm = false;
+
     el.innerHTML = [
       '<div class="card" id="addFormCard">',
         '<h3>Ingresar datos de factura</h3>',
@@ -542,10 +573,16 @@
         '<label>ESTABLECIMIENTO</label>',
         '<input type="text" id="mMerchant" placeholder="Nombre del establecimiento" />',
 
+        '<label>FORMA DE PAGO</label>',
+        '<select id="mMethod">',
+          '<option value="efectivo">Efectivo</option>',
+          '<option value="tarjeta">Tarjeta</option>',
+        '</select>',
+
         '<label>NOTA (OPCIONAL)</label>',
         '<textarea id="mNote" placeholder="Escribe una nota si deseas..."></textarea>',
 
-        '<button type="button" id="btnSaveInvoice" class="btn btn-ok" onclick="saveManualInvoice()">Guardar factura</button>',
+        '<button type="button" id="btnSaveOrNext" class="btn btn-ok" onclick="handleSaveOrNextButton()">Guardar factura</button>',
         '<div id="askPhotoBox"></div>',
       '</div>'
     ].join('');
@@ -556,36 +593,47 @@
     const aEl = document.getElementById('mAmount');
     const iEl = document.getElementById('mInvoice');
     const mEl = document.getElementById('mMerchant');
+    const payEl = document.getElementById('mMethod');
     const nEl = document.getElementById('mNote');
 
     if (dEl) dEl.value = getTodayStr();
     if (aEl) aEl.value = '';
     if (iEl) iEl.value = '';
     if (mEl) mEl.value = '';
+    if (payEl) payEl.value = 'efectivo';
     if (nEl) nEl.value = '';
   }
 
-  function addAnotherInvoice() {
-    window._pendingExpenseId = null;
-    clearAddFormFields();
-    const box = document.getElementById('askPhotoBox');
-    if (box) box.innerHTML = '';
-    const mEl = document.getElementById('mMerchant');
-    if (mEl) mEl.focus();
+  function handleSaveOrNextButton() {
+    if (window._savedCurrentForm) {
+      window._savedCurrentForm = false;
+      window._pendingExpenseId = null;
+      clearAddFormFields();
+      const box = document.getElementById('askPhotoBox');
+      if (box) box.innerHTML = '';
+      const btn = document.getElementById('btnSaveOrNext');
+      if (btn) btn.textContent = 'Guardar factura';
+      const mEl = document.getElementById('mMerchant');
+      if (mEl) mEl.focus();
+      return;
+    }
+
+    saveManualInvoice();
   }
 
   function saveManualInvoice() {
     if (window._isSaving) return;
     window._isSaving = true;
 
-    const btnSave = document.getElementById('btnSaveInvoice');
-    if (btnSave) btnSave.disabled = true;
+    const btn = document.getElementById('btnSaveOrNext');
+    if (btn) btn.disabled = true;
 
     try {
       const date = document.getElementById('mDate')?.value || '';
       const amount = parseFloat(document.getElementById('mAmount')?.value || '');
       const invoiceNumber = (document.getElementById('mInvoice')?.value || '').trim();
       const merchant = (document.getElementById('mMerchant')?.value || '').trim();
+      const method = document.getElementById('mMethod')?.value === 'tarjeta' ? 'tarjeta' : 'efectivo';
       const note = (document.getElementById('mNote')?.value || '').trim();
 
       if (!date || isNaN(amount) || amount <= 0 || !merchant) {
@@ -602,28 +650,28 @@
         amount,
         invoiceNumber,
         merchant,
+        method,
         note,
         photo: ''
       });
       saveExpenses();
-      clearAddFormFields();
+      window._savedCurrentForm = true;
+
+      if (btn) btn.textContent = 'Ingresar otra factura';
 
       document.getElementById('askPhotoBox').innerHTML = [
         '<div class="photo-prompt">',
-          '<div style="font-weight:800;margin-bottom:8px;">Factura guardada. ¿Quieres tomarle foto a la factura?</div>',
-          '<div class="sub-actions">',
-            '<button type="button" class="btn btn-primary" onclick="triggerAttachPhoto()">Sí, tomar foto</button>',
-            '<button type="button" class="btn btn-ok" onclick="addAnotherInvoice()">➕ Agregar otra factura</button>',
-          '</div>',
+          '<div style="font-weight:800;margin-bottom:8px;">Factura guardada (' + (method === 'tarjeta' ? 'Tarjeta' : 'Efectivo') + '). ¿Quieres tomarle foto (opcional)?</div>',
+          '<button type="button" class="btn btn-primary" style="margin-bottom:0;" onclick="triggerAttachPhoto()">Tomar foto de factura (opcional)</button>',
           '<input type="file" id="attachPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleAttachPhoto(event)" />',
           '<div id="attachStatus" class="muted" style="margin-top:6px;"></div>',
         '</div>'
       ].join('');
 
-      showToast('Factura guardada y formulario limpio');
+      showToast('Factura guardada');
     } finally {
       window._isSaving = false;
-      if (btnSave) btnSave.disabled = false;
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -648,7 +696,7 @@
       if (statusEl) {
         statusEl.innerHTML = 'Foto asociada a esta factura.<br><img class="receipt-img" src="' + imgData + '" />';
       }
-      showToast('Foto asociada a la factura');
+      showToast('Foto asociada');
     } catch {
       if (statusEl) statusEl.textContent = 'No se pudo adjuntar la foto.';
     }
@@ -666,13 +714,13 @@
     el.innerHTML = [
       '<div class="card">',
         '<h3>Consultar factura</h3>',
-        '<label>ESTABLECIENTO</label>',
-        '<div class="merchant-bar">',
-          '<input type="text" id="qMerchant" placeholder="Escribe o elige sugerencia..." />',
-          '<button type="button" class="btn-suggest" onclick="toggleMerchantSuggestions()">📋 Sugerencias</button>',
+        '<label>ESTABLECIMIENTO</label>',
+        '<div class="combo-box">',
+          '<input type="text" id="qMerchant" placeholder="Escribe o elige..." />',
+          '<button type="button" class="combo-caret" onclick="toggleMerchantSuggestions()" title="Establecimientos más usados">▾</button>',
         '</div>',
         '<div id="merchantSuggestionsPanel" class="suggestions-panel">',
-          '<div class="muted" style="font-weight:700;">Más usados según tu historial:</div>',
+          '<div class="muted" style="font-weight:700;">Establecimientos más usados:</div>',
           '<div class="chip-list">' + chipsHtml + '</div>',
         '</div>',
 
@@ -732,6 +780,9 @@
     }
 
     out.innerHTML = matches.map(item => {
+      const badge = item.method === 'tarjeta'
+        ? '<span class="badge badge-tc">TARJETA</span>'
+        : '<span class="badge badge-ef">EFECTIVO</span>';
       const photoHtml = item.photo
         ? '<img class="receipt-img" src="' + item.photo + '" alt="Foto de factura" />'
         : '<div class="muted" style="margin-top:6px;">Sin foto asociada</div>';
@@ -739,7 +790,7 @@
       return [
         '<div class="card">',
           '<div class="tx-top"><span>' + escapeHtml(item.merchant) + '</span><span>$' + fmtMoney(item.amount) + '</span></div>',
-          '<div class="muted" style="margin-top:4px;"><strong>Fecha:</strong> ' + escapeHtml(item.date) + '</div>',
+          '<div class="muted" style="margin-top:4px;"><strong>Fecha:</strong> ' + escapeHtml(item.date) + ' ' + badge + '</div>',
           item.invoiceNumber ? '<div class="muted" style="margin-top:2px;"><strong>No. Factura:</strong> ' + escapeHtml(item.invoiceNumber) + '</div>' : '',
           item.note ? '<div class="muted" style="margin-top:4px;"><strong>Nota:</strong> ' + escapeHtml(item.note) + '</div>' : '',
           photoHtml,
@@ -748,44 +799,76 @@
     }).join('');
   }
 
-  function renderRange(el) {
-    el.innerHTML = [
-      '<div class="card">',
-        '<h3>Consultar gastos por fechas específicas</h3>',
-        '<div class="row-2">',
-          '<div><label>DESDE</label><input type="date" id="rStart" value="' + getFirstDayOfMonthStr() + '" /></div>',
-          '<div><label>HASTA</label><input type="date" id="rEnd" value="' + getTodayStr() + '" /></div>',
-        '</div>',
-        '<button type="button" class="btn btn-primary" onclick="runRangeQuery()">Ver total del periodo</button>',
-        '<button type="button" class="btn btn-ok" onclick="downloadRangePDF()">📄 Descargar historial en PDF</button>',
-      '</div>',
-      '<div id="rangeResult"></div>'
-    ].join('');
-    runRangeQuery();
+  function getFilteredHistoryItems() {
+    const start = document.getElementById('hStart')?.value || '';
+    const end = document.getElementById('hEnd')?.value || '';
+    const payFilter = document.getElementById('hMethod')?.value || 'all';
+
+    return deduplicateAndPrune(expenses).filter(x => {
+      if (start && x.date < start) return false;
+      if (end && x.date > end) return false;
+      if (payFilter !== 'all' && x.method !== payFilter) return false;
+      return true;
+    });
   }
 
-  function runRangeQuery() {
-    const start = document.getElementById('rStart')?.value || '';
-    const end = document.getElementById('rEnd')?.value || '';
-    const items = deduplicateAndPrune(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
+  function renderHistory(el) {
+    el.innerHTML = [
+      '<div class="card">',
+        '<h3>Historial por rango y forma de pago</h3>',
+        '<div class="row-2">',
+          '<div><label>DESDE</label><input type="date" id="hStart" value="' + getFirstDayOfMonthStr() + '" /></div>',
+          '<div><label>HASTA</label><input type="date" id="hEnd" value="' + getTodayStr() + '" /></div>',
+        '</div>',
+        '<label>FILTRAR POR PAGO</label>',
+        '<select id="hMethod" onchange="runHistoryFilter()">',
+          '<option value="all">Todas (Tarjeta y Efectivo)</option>',
+          '<option value="tarjeta">Solo compras con Tarjeta</option>',
+          '<option value="efectivo">Solo compras en Efectivo</option>',
+        '</select>',
+        '<button type="button" class="btn btn-primary" onclick="runHistoryFilter()">Consultar historial</button>',
+        '<button type="button" class="btn btn-ok" onclick="downloadHistoryPDF()">📄 Descargar historial en PDF</button>',
+      '</div>',
+      '<div id="historyResult"></div>'
+    ].join('');
+    runHistoryFilter();
+  }
+
+  function runHistoryFilter() {
+    const start = document.getElementById('hStart')?.value || '';
+    const end = document.getElementById('hEnd')?.value || '';
+    const payFilter = document.getElementById('hMethod')?.value || 'all';
+    const items = getFilteredHistoryItems();
     const total = items.reduce((s, x) => s + Number(x.amount), 0);
 
-    const box = document.getElementById('rangeResult');
+    const box = document.getElementById('historyResult');
     if (!box) return;
 
+    const payText = payFilter === 'tarjeta' ? 'Solo Tarjeta' : (payFilter === 'efectivo' ? 'Solo Efectivo' : 'Tarjeta y Efectivo');
+
     const listHtml = items.length
-      ? items.map(tx => [
-          '<div class="tx-item">',
-            '<div class="tx-top"><span>' + escapeHtml(tx.merchant) + '</span><span>$' + fmtMoney(tx.amount) + '</span></div>',
-            '<div class="muted" style="margin-top:3px;">Fecha: ' + escapeHtml(tx.date) + (tx.invoiceNumber ? ' • No. Factura: ' + escapeHtml(tx.invoiceNumber) : '') + '</div>',
-            tx.note ? '<div class="muted" style="margin-top:2px;">Nota: ' + escapeHtml(tx.note) + '</div>' : '',
-          '</div>'
-        ].join('')).join('')
-      : '<div class="muted">No hay facturas en este rango de fechas.</div>';
+      ? '<ul class="tx-list">' + items.map(tx => {
+          const badge = tx.method === 'tarjeta'
+            ? '<span class="badge badge-tc">TARJETA</span>'
+            : '<span class="badge badge-ef">EFECTIVO</span>';
+          const photoAction = tx.photo
+            ? '<button type="button" class="btn btn-secondary" style="margin-top:8px;margin-bottom:0;" onclick="openLinkedPhoto(' + tx.id + ')">🖼️ Ver foto asociada</button>'
+            : '<div class="muted" style="margin-top:6px;">Sin foto asociada</div>';
+
+          return [
+            '<li class="tx-item">',
+              '<div class="tx-top"><span>' + escapeHtml(tx.merchant) + '</span><span>$' + fmtMoney(tx.amount) + '</span></div>',
+              '<div class="muted" style="margin-top:3px;">Fecha: ' + escapeHtml(tx.date) + ' ' + badge + (tx.invoiceNumber ? ' • Factura: ' + escapeHtml(tx.invoiceNumber) : '') + '</div>',
+              tx.note ? '<div class="muted" style="margin-top:2px;">Nota: ' + escapeHtml(tx.note) + '</div>' : '',
+              photoAction,
+            '</li>'
+          ].join('');
+        }).join('') + '</ul>'
+      : '<div class="muted">No hay facturas en este rango con ese filtro.</div>';
 
     box.innerHTML = [
       '<div class="card">',
-        '<div class="muted">Total del periodo (' + (start || 'inicio') + ' a ' + (end || 'fin') + ')</div>',
+        '<div class="muted">' + payText + ' (' + (start || 'inicio') + ' a ' + (end || 'fin') + ')</div>',
         '<div class="big-total">$' + fmtMoney(total) + '</div>',
         '<div class="muted" style="margin-bottom:10px;">' + items.length + ' factura(s)</div>',
         listHtml,
@@ -793,10 +876,30 @@
     ].join('');
   }
 
-  function downloadRangePDF() {
-    const start = document.getElementById('rStart')?.value || '';
-    const end = document.getElementById('rEnd')?.value || '';
-    const items = deduplicateAndPrune(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
+  function openLinkedPhoto(id) {
+    const item = expenses.find(x => x.id === id);
+    if (!item || !item.photo) {
+      showToast('Esta factura no tiene foto asociada');
+      return;
+    }
+
+    document.getElementById('viewContainer').innerHTML = [
+      '<div class="card">',
+        '<h3>Foto asociada — ' + escapeHtml(item.merchant) + '</h3>',
+        '<div class="muted"><strong>Fecha:</strong> ' + escapeHtml(item.date) + ' • <strong>Monto:</strong> $' + fmtMoney(item.amount) + '</div>',
+        item.invoiceNumber ? '<div class="muted" style="margin-top:2px;"><strong>No. Factura:</strong> ' + escapeHtml(item.invoiceNumber) + '</div>' : '',
+        item.note ? '<div class="muted" style="margin-top:2px;"><strong>Nota:</strong> ' + escapeHtml(item.note) + '</div>' : '',
+        '<img class="receipt-img" src="' + item.photo + '" alt="Foto asociada de factura" />',
+        '<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="nav(\'history\')">Volver al historial</button>',
+      '</div>'
+    ].join('');
+  }
+
+  function downloadHistoryPDF() {
+    const start = document.getElementById('hStart')?.value || '';
+    const end = document.getElementById('hEnd')?.value || '';
+    const payFilter = document.getElementById('hMethod')?.value || 'all';
+    const items = getFilteredHistoryItems();
 
     if (!window.jspdf || !window.jspdf.jsPDF) {
       showToast('No cargó la librería PDF; revisa tu conexión');
@@ -812,7 +915,8 @@
     y += 22;
 
     doc.setFontSize(11);
-    doc.text('Periodo: ' + (start || 'Inicio') + ' al ' + (end || 'Fin'), 40, y);
+    const payLabel = payFilter === 'tarjeta' ? 'Solo Tarjeta' : (payFilter === 'efectivo' ? 'Solo Efectivo' : 'Tarjeta y Efectivo');
+    doc.text('Periodo: ' + (start || 'Inicio') + ' al ' + (end || 'Fin') + ' | Pago: ' + payLabel, 40, y);
     y += 18;
 
     const total = items.reduce((s, x) => s + Number(x.amount), 0);
@@ -832,10 +936,11 @@
         y += 14;
         doc.setFontSize(9.5);
         const detail = [
+          'Pago: ' + (tx.method === 'tarjeta' ? 'Tarjeta' : 'Efectivo'),
           tx.invoiceNumber ? 'No. Factura: ' + tx.invoiceNumber : '',
           tx.note ? 'Nota: ' + tx.note : ''
         ].filter(Boolean).join(' | ');
-        doc.text('   ' + (detail || 'Sin detalle adicional'), 40, y);
+        doc.text('   ' + detail, 40, y);
         y += 18;
       });
     }
