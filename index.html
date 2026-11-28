@@ -157,7 +157,6 @@
       gap: 10px;
     }
 
-    /* Recuadro con botón desplegable integrado a la derecha */
     .combo-box {
       position: relative;
       display: flex;
@@ -335,12 +334,12 @@
       margin-top: 8px;
     }
 
-    .photo-prompt {
+    .photo-box {
       background: #fff8e1;
       border: 1px solid #ffe082;
       border-radius: 12px;
       padding: 12px;
-      margin-top: 8px;
+      margin-bottom: 10px;
     }
 
     .toast {
@@ -375,12 +374,12 @@
 <div class="toast" id="toast"></div>
 
 <script>
-  const STORAGE_KEY = 'mini_app_gastos_manual_v5';
+  const STORAGE_KEY = 'mini_app_gastos_manual_v6';
   const MAX_MONTHS = 6;
 
   let expenses = deduplicateAndPrune(loadExpenses());
   let currentView = 'home';
-  window._pendingExpenseId = null;
+  window._draftPhoto = '';
   window._isSaving = false;
   window._savedCurrentForm = false;
 
@@ -436,7 +435,7 @@
   }
 
   function goHome() {
-    window._pendingExpenseId = null;
+    window._draftPhoto = '';
     window._savedCurrentForm = false;
     nav('home');
   }
@@ -555,7 +554,7 @@
 
   function renderAdd(el) {
     const today = getTodayStr();
-    window._pendingExpenseId = null;
+    window._draftPhoto = '';
     window._savedCurrentForm = false;
 
     el.innerHTML = [
@@ -582,10 +581,48 @@
         '<label>NOTA (OPCIONAL)</label>',
         '<textarea id="mNote" placeholder="Escribe una nota si deseas..."></textarea>',
 
-        '<button type="button" id="btnSaveOrNext" class="btn btn-ok" onclick="handleSaveOrNextButton()">Guardar factura</button>',
-        '<div id="askPhotoBox"></div>',
+        '<div id="photoPromptBlock" class="photo-box">',
+          '<div style="font-weight:800;margin-bottom:8px;">¿Deseas tomar foto a la factura?</div>',
+          '<div class="sub-actions" style="margin-top:0;">',
+            '<button type="button" class="btn btn-primary" style="margin-bottom:0;" onclick="choosePhotoYes()">SÍ</button>',
+            '<button type="button" class="btn btn-secondary" style="margin-bottom:0;" onclick="choosePhotoNo()">NO</button>',
+          '</div>',
+          '<input type="file" id="draftPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleDraftPhoto(event)" />',
+          '<div id="draftPhotoStatus" class="muted" style="margin-top:8px;"></div>',
+        '</div>',
+
+        '<button type="button" id="btnSaveOrNew" class="btn btn-ok" onclick="handleSaveOrNewButton()">Guardar factura</button>',
       '</div>'
     ].join('');
+  }
+
+  function choosePhotoYes() {
+    const inp = document.getElementById('draftPhotoInput');
+    if (inp) inp.click();
+  }
+
+  function choosePhotoNo() {
+    window._draftPhoto = '';
+    const inp = document.getElementById('draftPhotoInput');
+    if (inp) inp.value = '';
+    const st = document.getElementById('draftPhotoStatus');
+    if (st) st.textContent = 'Sin foto seleccionada.';
+  }
+
+  async function handleDraftPhoto(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const st = document.getElementById('draftPhotoStatus');
+    if (st) st.textContent = 'Preparando foto de la factura...';
+    try {
+      window._draftPhoto = await compressImage(file);
+      if (st) {
+        st.innerHTML = 'Foto lista para asociar al guardar.<br><img class="receipt-img" src="' + window._draftPhoto + '" />';
+      }
+      showToast('Foto lista');
+    } catch {
+      if (st) st.textContent = 'No se pudo cargar la foto.';
+    }
   }
 
   function clearAddFormFields() {
@@ -595,6 +632,7 @@
     const mEl = document.getElementById('mMerchant');
     const payEl = document.getElementById('mMethod');
     const nEl = document.getElementById('mNote');
+    const inp = document.getElementById('draftPhotoInput');
 
     if (dEl) dEl.value = getTodayStr();
     if (aEl) aEl.value = '';
@@ -602,22 +640,34 @@
     if (mEl) mEl.value = '';
     if (payEl) payEl.value = 'efectivo';
     if (nEl) nEl.value = '';
+    if (inp) inp.value = '';
+    window._draftPhoto = '';
   }
 
-  function handleSaveOrNextButton() {
-    if (window._savedCurrentForm) {
-      window._savedCurrentForm = false;
-      window._pendingExpenseId = null;
-      clearAddFormFields();
-      const box = document.getElementById('askPhotoBox');
-      if (box) box.innerHTML = '';
-      const btn = document.getElementById('btnSaveOrNext');
-      if (btn) btn.textContent = 'Guardar factura';
-      const mEl = document.getElementById('mMerchant');
-      if (mEl) mEl.focus();
-      return;
+  function resetToFreshInvoiceForm() {
+    window._savedCurrentForm = false;
+    window._draftPhoto = '';
+    clearAddFormFields();
+
+    const photoBlock = document.getElementById('photoPromptBlock');
+    if (photoBlock) {
+      photoBlock.style.display = 'block';
+      const st = document.getElementById('draftPhotoStatus');
+      if (st) st.innerHTML = '';
     }
 
+    const btn = document.getElementById('btnSaveOrNew');
+    if (btn) btn.textContent = 'Guardar factura';
+
+    const mEl = document.getElementById('mMerchant');
+    if (mEl) mEl.focus();
+  }
+
+  function handleSaveOrNewButton() {
+    if (window._savedCurrentForm) {
+      resetToFreshInvoiceForm();
+      return;
+    }
     saveManualInvoice();
   }
 
@@ -625,7 +675,7 @@
     if (window._isSaving) return;
     window._isSaving = true;
 
-    const btn = document.getElementById('btnSaveOrNext');
+    const btn = document.getElementById('btnSaveOrNew');
     if (btn) btn.disabled = true;
 
     try {
@@ -635,6 +685,7 @@
       const merchant = (document.getElementById('mMerchant')?.value || '').trim();
       const method = document.getElementById('mMethod')?.value === 'tarjeta' ? 'tarjeta' : 'efectivo';
       const note = (document.getElementById('mNote')?.value || '').trim();
+      const photoToSave = window._draftPhoto || '';
 
       if (!date || isNaN(amount) || amount <= 0 || !merchant) {
         showToast('Completa FECHA, MONTO y ESTABLECIMIENTO');
@@ -642,8 +693,6 @@
       }
 
       const newId = Date.now() + Math.floor(Math.random() * 1000);
-      window._pendingExpenseId = newId;
-
       expenses.push({
         id: newId,
         date,
@@ -652,53 +701,21 @@
         merchant,
         method,
         note,
-        photo: ''
+        photo: photoToSave
       });
       saveExpenses();
+
+      clearAddFormFields();
       window._savedCurrentForm = true;
 
-      if (btn) btn.textContent = 'Ingresar otra factura';
+      const photoBlock = document.getElementById('photoPromptBlock');
+      if (photoBlock) photoBlock.style.display = 'none';
 
-      document.getElementById('askPhotoBox').innerHTML = [
-        '<div class="photo-prompt">',
-          '<div style="font-weight:800;margin-bottom:8px;">Factura guardada (' + (method === 'tarjeta' ? 'Tarjeta' : 'Efectivo') + '). ¿Quieres tomarle foto (opcional)?</div>',
-          '<button type="button" class="btn btn-primary" style="margin-bottom:0;" onclick="triggerAttachPhoto()">Tomar foto de factura (opcional)</button>',
-          '<input type="file" id="attachPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleAttachPhoto(event)" />',
-          '<div id="attachStatus" class="muted" style="margin-top:6px;"></div>',
-        '</div>'
-      ].join('');
-
+      if (btn) btn.textContent = 'NUEVA FACTURA';
       showToast('Factura guardada');
     } finally {
       window._isSaving = false;
       if (btn) btn.disabled = false;
-    }
-  }
-
-  function triggerAttachPhoto() {
-    const inp = document.getElementById('attachPhotoInput');
-    if (inp) inp.click();
-  }
-
-  async function handleAttachPhoto(e) {
-    const file = e.target.files[0];
-    if (!file || !window._pendingExpenseId) return;
-
-    const statusEl = document.getElementById('attachStatus');
-    if (statusEl) statusEl.textContent = 'Asociando foto a la factura...';
-
-    try {
-      const imgData = await compressImage(file);
-      expenses = expenses.map(item =>
-        item.id === window._pendingExpenseId ? { ...item, photo: imgData } : item
-      );
-      saveExpenses();
-      if (statusEl) {
-        statusEl.innerHTML = 'Foto asociada a esta factura.<br><img class="receipt-img" src="' + imgData + '" />';
-      }
-      showToast('Foto asociada');
-    } catch {
-      if (statusEl) statusEl.textContent = 'No se pudo adjuntar la foto.';
     }
   }
 
