@@ -269,7 +269,6 @@
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-ok { background: var(--ok); color: #fff; }
 
-    /* Botón INICIO grande, grueso y muy visible al fondo de cada pantalla */
     .btn-home-bottom {
       width: 100%;
       min-height: 60px;
@@ -357,7 +356,7 @@
     <div class="topbar-left">
       <div class="brand-title">Mis Gastos</div>
     </div>
-    <button class="btn-icon" onclick="toggleDrawer(true)" aria-label="Menú">☰</button>
+    <button type="button" class="btn-icon" onclick="toggleDrawer(true)" aria-label="Menú">☰</button>
   </div>
   <div class="banner-sub" id="subBanner">HISTORIAL DE 6 MESES • LOCAL</div>
 
@@ -367,19 +366,18 @@
   </div>
 </div>
 
-<!-- Menú lateral de 3 rayitas -->
 <div class="drawer-backdrop" id="drawerBackdrop" onclick="closeIfBackdrop(event)">
   <div class="drawer">
     <div class="drawer-title">
       <span>Más funciones</span>
-      <button class="btn-icon" style="color:#10203a;background:#eef4fc;" onclick="toggleDrawer(false)">✕</button>
+      <button type="button" class="btn-icon" style="color:#10203a;background:#eef4fc;" onclick="toggleDrawer(false)">✕</button>
     </div>
-    <button class="drawer-btn" onclick="nav('extremes')">⬆️⬇️ Factura Mayor y Menor del Mes</button>
-    <button class="drawer-btn" onclick="nav('methods')">💳💵 Tarjeta vs. Efectivo</button>
-    <button class="drawer-btn" onclick="nav('compare')">📊 Comparar Mes Pasado vs. Actual</button>
-    <button class="drawer-btn" onclick="nav('report')">🧾 Informe y Descargar PDF</button>
-    <button class="drawer-btn" onclick="exportData()">💾 Respaldar datos (JSON)</button>
-    <button class="drawer-btn danger" onclick="nav('cleanup')">🗑️ Borrar datos de un mes (Liberar espacio)</button>
+    <button type="button" class="drawer-btn" onclick="nav('extremes')">⬆️⬇️ Factura Mayor y Menor del Mes</button>
+    <button type="button" class="drawer-btn" onclick="nav('methods')">💳💵 Tarjeta vs. Efectivo</button>
+    <button type="button" class="drawer-btn" onclick="nav('compare')">📊 Comparar Mes Pasado vs. Actual</button>
+    <button type="button" class="drawer-btn" onclick="nav('report')">🧾 Informe y Descargar PDF</button>
+    <button type="button" class="drawer-btn" onclick="exportData()">💾 Respaldar datos (JSON)</button>
+    <button type="button" class="drawer-btn danger" onclick="nav('cleanup')">🗑️ Borrar datos de un mes (Liberar espacio)</button>
   </div>
 </div>
 
@@ -405,4 +403,298 @@
     return (Array.isArray(list) ? list : []).filter(item => !item.date || item.date >= cutoff);
   }
 
-  function loadExpenses()
+  function loadExpenses() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seedData));
+        return [...seedData];
+      }
+      return JSON.parse(raw);
+    } catch (e) {
+      return [...seedData];
+    }
+  }
+
+  function saveExpenses() {
+    expenses = pruneToSixMonths(expenses);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
+  }
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    if (!t) return;
+    t.textContent = msg;
+    t.style.display = 'block';
+    clearTimeout(window._toastTimer);
+    window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2600);
+  }
+
+  function toggleDrawer(open) {
+    const d = document.getElementById('drawerBackdrop');
+    if (d) d.classList.toggle('open', open);
+  }
+
+  function closeIfBackdrop(e) {
+    if (e.target && e.target.id === 'drawerBackdrop') toggleDrawer(false);
+  }
+
+  function goHome() {
+    window._tempPhoto = '';
+    nav('home');
+  }
+
+  function nav(view) {
+    toggleDrawer(false);
+    currentView = view;
+    const banner = document.getElementById('subBanner');
+    const bottomSlot = document.getElementById('bottomHomeSlot');
+
+    const titles = {
+      home: 'MENÚ PRINCIPAL • ÚLTIMOS 6 MESES',
+      add: 'REGISTRAR GASTO / LECTURA DE FOTO',
+      range: 'CONSULTA POR FECHAS Y PDF',
+      compare: 'MES PASADO VS. MES ACTUAL',
+      report: 'INFORME Y DESCARGA PDF',
+      extremes: 'FACTURA MAYOR Y MENOR DEL MES',
+      methods: 'TARJETA DE CRÉDITO VS. EFECTIVO',
+      cleanup: 'LIMPIAR MES Y LIBERAR ESPACIO'
+    };
+    if (banner) banner.textContent = titles[view] || 'MIS GASTOS';
+
+    if (bottomSlot) {
+      bottomSlot.innerHTML = view === 'home'
+        ? ''
+        : '<button type="button" class="btn-home-bottom" onclick="goHome()">🏠 IR A INICIO</button>';
+    }
+
+    render();
+  }
+
+  function fmtMoney(n) {
+    return Number(n || 0).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function getMonthKey(dateStr) {
+    return (dateStr || '').slice(0, 7);
+  }
+
+  function monthLabel(ym) {
+    if (!ym || !ym.includes('-')) return ym;
+    const parts = ym.split('-');
+    const names = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+    return (names[Number(parts[1]) - 1] || parts[1]) + ' ' + parts[0];
+  }
+
+  function compressImage(file, maxWidth = 1000, quality = 0.75) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = reject;
+        img.src = reader.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function parseReceiptText(rawText) {
+    const text = String(rawText || '');
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    let nit = '';
+    const nitMatch = text.match(/\bNIT\s*[:#-]?\s*([0-9]{4,12}-?[0-9Kk]?|C\/?F)\b/i);
+    if (nitMatch) nit = nitMatch[1].toUpperCase();
+
+    let dateVal = '';
+    const isoMatch = text.match(/\b(20\d{2})[-/](0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])\b/);
+    const dmyMatch = text.match(/\b(0[1-9]|[12]\d|3[01])[/-](0[1-9]|1[0-2])[/-](20\d{2})\b/);
+    if (isoMatch) {
+      dateVal = isoMatch[1] + '-' + isoMatch[2] + '-' + isoMatch[3];
+    } else if (dmyMatch) {
+      dateVal = dmyMatch[3] + '-' + dmyMatch[2] + '-' + dmyMatch[1];
+    }
+
+    let amountVal = '';
+    const totalLine = lines.find(l => /\btotal\b/i.test(l));
+    const numRegex = /\b\d{1,6}(?:,\d{3})*\.\d{2}\b/g;
+
+    if (totalLine) {
+      const m = totalLine.match(numRegex);
+      if (m && m.length) amountVal = parseFloat(m[m.length - 1].replace(/,/g, '')).toFixed(2);
+    }
+    if (!amountVal) {
+      const allNums = (text.match(numRegex) || [])
+        .map(n => parseFloat(n.replace(/,/g, '')))
+        .filter(n => !isNaN(n) && n > 0 && n < 1000000);
+      if (allNums.length) amountVal = Math.max(...allNums).toFixed(2);
+    }
+
+    let merchantVal = '';
+    for (const line of lines) {
+      if (line.length < 3 || line.length > 45) continue;
+      if (/^(factura|recibo|ticket|nit|fecha|serie|autorizaci[oó]n|total|c\/?f)/i.test(line)) continue;
+      if (/^\d+[./-]\d+/.test(line)) continue;
+      merchantVal = line;
+      break;
+    }
+
+    return { merchant: merchantVal, amount: amountVal, date: dateVal, nit };
+  }
+
+  async function handlePhotoChange(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const statusBox = document.getElementById('ocrStatus');
+    const imgEl = document.getElementById('photoPreview');
+
+    try {
+      const compressed = await compressImage(file);
+      window._tempPhoto = compressed;
+      if (imgEl) {
+        imgEl.src = compressed;
+        imgEl.style.display = 'block';
+      }
+      if (statusBox) {
+        statusBox.style.display = 'block';
+        statusBox.textContent = 'Leyendo factura con cámara/OCR...';
+      }
+
+      if (window.Tesseract) {
+        const result = await Tesseract.recognize(compressed, 'spa+eng');
+        const parsed = parseReceiptText(result && result.data ? result.data.text : '');
+
+        if (parsed.merchant && !document.getElementById('fMerchant').value) {
+          document.getElementById('fMerchant').value = parsed.merchant;
+        }
+        if (parsed.amount && !document.getElementById('fAmount').value) {
+          document.getElementById('fAmount').value = parsed.amount;
+        }
+        if (parsed.date) {
+          document.getElementById('fDate').value = parsed.date;
+        }
+        if (parsed.nit) {
+          document.getElementById('fNit').value = parsed.nit;
+        }
+
+        if (statusBox) {
+          statusBox.textContent = parsed.nit
+            ? 'Datos detectados (NIT: ' + parsed.nit + '). Revisa y guarda.'
+            : 'Datos detectados (sin NIT o no visible — campo opcional). Revisa y guarda.';
+        }
+      } else if (statusBox) {
+        statusBox.textContent = 'Foto cargada. Completa o revisa los campos y guarda.';
+      }
+    } catch {
+      if (statusBox) {
+        statusBox.style.display = 'block';
+        statusBox.textContent = 'Foto guardada. Si no leyó texto, escribe los datos manualmente.';
+      }
+    }
+  }
+
+  function render() {
+    const container = document.getElementById('viewContainer');
+    if (!container) return;
+    if (currentView === 'home') return renderHome(container);
+    if (currentView === 'add') return renderAdd(container);
+    if (currentView === 'range') return renderRange(container);
+    if (currentView === 'compare') return renderCompare(container);
+    if (currentView === 'report') return renderReport(container);
+    if (currentView === 'extremes') return renderExtremes(container);
+    if (currentView === 'methods') return renderMethods(container);
+    if (currentView === 'cleanup') return renderCleanup(container);
+  }
+
+  function renderHome(el) {
+    const raw = localStorage.getItem(STORAGE_KEY) || '';
+    const kb = (new Blob([raw]).size / 1024).toFixed(1);
+
+    el.innerHTML = [
+      '<div class="grid-menu">',
+        '<div class="tile" onclick="nav(\'add\')"><div class="tile-icon">📷</div><div class="tile-label">Registrar Gasto</div></div>',
+        '<div class="tile" onclick="nav(\'range\')"><div class="tile-icon">📅</div><div class="tile-label">Consultar y PDF</div></div>',
+        '<div class="tile" onclick="nav(\'compare\')"><div class="tile-icon">⚖️</div><div class="tile-label">Mes vs. Mes</div></div>',
+        '<div class="tile" onclick="nav(\'report\')"><div class="tile-icon">📑</div><div class="tile-label">Informe</div></div>',
+        '<div class="tile wide" onclick="nav(\'extremes\')"><div class="tile-icon">🔎</div><div class="tile-label">Mayor / Menor</div></div>',
+      '</div>',
+      '<div class="card" style="margin-top:14px;">',
+        '<div class="muted">Registros (últimos 6 meses): <strong>' + expenses.length + '</strong> • Espacio usado: <strong>' + kb + ' KB</strong></div>',
+        '<div class="muted" style="margin-top:4px;">Al entrar a cualquier apartado verás el botón grande <strong>🏠 IR A INICIO</strong> abajo.</div>',
+      '</div>'
+    ].join('');
+  }
+
+  function renderAdd(el) {
+    const today = new Date().toISOString().slice(0, 10);
+    el.innerHTML = [
+      '<div class="card">',
+        '<h3>Tomar foto y completar datos clave</h3>',
+        '<label>Tomar foto o elegir factura</label>',
+        '<input type="file" id="fPhoto" accept="image/*" capture="environment" onchange="handlePhotoChange(event)" />',
+        '<img id="photoPreview" class="receipt-img" style="display:none;margin-bottom:10px;" />',
+        '<div id="ocrStatus" class="ocr-box"></div>',
+        '<div class="row-2">',
+          '<div><label>Fecha</label><input type="date" id="fDate" value="' + today + '" /></div>',
+          '<div><label>Monto</label><input type="number" step="0.01" id="fAmount" placeholder="0.00" /></div>',
+        '</div>',
+        '<div class="row-2">',
+          '<div><label>Método de pago</label><select id="fMethod"><option value="tarjeta">Tarjeta de crédito</option><option value="efectivo">Efectivo</option></select></div>',
+          '<div><label>Categoría</label><select id="fCategory"><option>Supermercado</option><option>Comida</option><option>Transporte</option><option>Salud</option><option>Hogar</option><option>Varios</option></select></div>',
+        '</div>',
+        '<label>Comercio / Concepto</label>',
+        '<input type="text" id="fMerchant" placeholder="Ej. Supermercado, Farmacia..." />',
+        '<label>NIT (opcional — si el documento no tiene, déjalo vacío)</label>',
+        '<input type="text" id="fNit" placeholder="Opcional / C/F" />',
+        '<label>Nota breve (opcional)</label>',
+        '<input type="text" id="fNote" placeholder="Detalle rápido" />',
+        '<button type="button" class="btn btn-ok" onclick="saveNewExpense()">Guardar gasto</button>',
+      '</div>'
+    ].join('');
+  }
+
+  function saveNewExpense() {
+    const date = document.getElementById('fDate').value;
+    const amount = parseFloat(document.getElementById('fAmount').value);
+    const method = document.getElementById('fMethod').value;
+    const category = document.getElementById('fCategory').value;
+    const merchant = (document.getElementById('fMerchant').value || 'Gasto sin nombre').trim();
+    const nit = (document.getElementById('fNit').value || '').trim();
+    const note = (document.getElementById('fNote').value || '').trim();
+
+    if (!date || isNaN(amount) || amount <= 0) {
+      showToast('Ingresa fecha y un monto válido');
+      return;
+    }
+
+    expenses.push({
+      id: Date.now(),
+      date,
+      amount,
+      method,
+      category,
+      merchant,
+      nit,
+      note,
+      photo: window._tempPhoto || ''
+    });
+    window._tempPhoto = '';
+    saveExpenses();
+    showToast('Gasto guardado (historial de 6 meses activo)');
+    nav('home');
+  }
+
+  function getFirstDayOfMonthStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d
