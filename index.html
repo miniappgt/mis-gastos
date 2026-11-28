@@ -193,6 +193,71 @@
       color: var(--danger);
     }
 
+    /* Popup que aparece luego de abrir la cámara */
+    .guide-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 22, 48, 0.72);
+      z-index: 55;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .guide-modal.open { display: flex; }
+
+    .guide-card {
+      width: 100%;
+      max-width: 400px;
+      background: #fff;
+      border-radius: 18px;
+      padding: 18px 16px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+      border: 2px solid var(--primary);
+    }
+
+    .guide-card h3 {
+      margin: 0 0 10px;
+      color: var(--bg);
+      font-size: 1.1rem;
+    }
+
+    .guide-list {
+      margin: 0 0 14px;
+      padding-left: 18px;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      color: var(--text);
+    }
+
+    .guide-list li { margin-bottom: 6px; }
+
+    .live-cam-box {
+      display: none;
+      background: #0b1630;
+      border-radius: 14px;
+      padding: 10px;
+      margin-bottom: 12px;
+      color: #fff;
+    }
+
+    .live-video {
+      width: 100%;
+      max-height: 270px;
+      object-fit: cover;
+      border-radius: 10px;
+      background: #000;
+    }
+
+    .live-status {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--accent);
+      margin: 8px 0;
+      line-height: 1.35;
+    }
+
     .card {
       background: #fff;
       border: 1px solid var(--border);
@@ -400,6 +465,21 @@
   </div>
 </div>
 
+<!-- Popup que se muestra LUEGO de abrir la cámara -->
+<div class="guide-modal" id="scanGuideModal">
+  <div class="guide-card">
+    <h3>📸 Cómo pasar la cámara sobre la factura</h3>
+    <ul class="guide-list">
+      <li><strong>Superficie plana:</strong> Mantén la factura estirada en una superficie plana sin arrugas.</li>
+      <li><strong>Buena luz:</strong> Evita sombras fuertes o reflejos directos sobre el papel.</li>
+      <li><strong>Pasa la cámara suavemente:</strong> Recorre toda la factura de arriba hacia abajo y pulsa <strong>Tomar foto fija</strong> (no queda como video).</li>
+      <li><strong>NIT del comprador:</strong> Prioriza el NIT del comprador (no el del comercio emisor). Es opcional si no figura o dice C/F.</li>
+    </ul>
+    <button type="button" class="btn btn-ok" onclick="closeScanGuide()">Empezar a pasar cámara</button>
+    <button type="button" class="btn btn-danger" onclick="cancelCameraFromGuide()">Cerrar cámara</button>
+  </div>
+</div>
+
 <div class="drawer-backdrop" id="drawerBackdrop" onclick="closeIfBackdrop(event)">
   <div class="drawer">
     <div class="drawer-title">
@@ -427,6 +507,9 @@
   window._tempPhoto = '';
   window._scannedPhoto = '';
   window._activePhotoMode = 'scanned';
+  window._liveStream = null;
+  window._sweepTimer = null;
+  window._collectedTexts = [];
 
   function getCutoffDateStr() {
     const d = new Date();
@@ -475,14 +558,30 @@
     if (e.target && e.target.id === 'drawerBackdrop') toggleDrawer(false);
   }
 
+  function stopLiveCamera() {
+    if (window._sweepTimer) {
+      clearInterval(window._sweepTimer);
+      window._sweepTimer = null;
+    }
+    if (window._liveStream) {
+      window._liveStream.getTracks().forEach(tr => tr.stop());
+      window._liveStream = null;
+    }
+    const box = document.getElementById('liveCamBox');
+    if (box) box.style.display = 'none';
+  }
+
   function goHome() {
+    stopLiveCamera();
     window._tempPhoto = '';
     window._scannedPhoto = '';
     window._activePhotoMode = 'scanned';
+    window._collectedTexts = [];
     nav('home');
   }
 
   function nav(view) {
+    stopLiveCamera();
     toggleDrawer(false);
     currentView = view;
     const banner = document.getElementById('subBanner');
@@ -522,6 +621,105 @@
     const parts = ym.split('-');
     const names = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
     return (names[Number(parts[1]) - 1] || parts[1]) + ' ' + parts[0];
+  }
+
+  function openScanGuide() {
+    const modal = document.getElementById('scanGuideModal');
+    if (modal) modal.classList.add('open');
+  }
+
+  function closeScanGuide() {
+    const modal = document.getElementById('scanGuideModal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  function cancelCameraFromGuide() {
+    closeScanGuide();
+    stopLiveCamera();
+  }
+
+  // Abre la cámara primero y, cuando está activa, muestra el popup indicando cómo pasarla
+  async function startCameraThenShowPopup() {
+    window._collectedTexts = [];
+
+    const liveBox = document.getElementById('liveCamBox');
+    const videoEl = document.getElementById('liveVideo');
+    const liveStatus = document.getElementById('liveStatus');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const fileInp = document.getElementById('fPhoto');
+      if (fileInp) fileInp.click();
+      openScanGuide();
+      return;
+    }
+
+    try {
+      stopLiveCamera();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      window._liveStream = stream;
+      if (videoEl) {
+        videoEl.srcObject = stream;
+        await videoEl.play();
+      }
+      if (liveBox) liveBox.style.display = 'block';
+      if (liveStatus) {
+        liveStatus.textContent = 'Cámara activa. Pasa el teléfono sobre toda la factura y toma foto fija.';
+      }
+
+      // Mostrar popup inmediatamente después de que la cámara abrió
+      openScanGuide();
+
+      let busy = false;
+      window._sweepTimer = setInterval(async () => {
+        if (busy || !videoEl || !window.Tesseract) return;
+        busy = true;
+        try {
+          const c = document.createElement('canvas');
+          c.width = 960;
+          c.height = 540;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(videoEl, 0, 0, c.width, c.height);
+          const res = await Tesseract.recognize(c.toDataURL('image/jpeg', 0.78), 'spa+eng');
+          const txt = res && res.data ? res.data.text : '';
+          if (txt && txt.trim().length > 5) {
+            window._collectedTexts.push(txt);
+            const merged = parseReceiptText(window._collectedTexts.join('\n'));
+            if (liveStatus) {
+              const bits = [];
+              if (merged.date) bits.push('Fecha: ' + merged.date);
+              if (merged.amount) bits.push('Monto: $' + merged.amount);
+              if (merged.merchant) bits.push('Comercio: ' + merged.merchant);
+              bits.push('Pago: ' + (merged.hasCardSignal ? 'Tarjeta (NEONET)' : 'Efectivo'));
+              if (merged.buyerNit) bits.push('NIT comprador: ' + merged.buyerNit);
+              liveStatus.textContent = 'Detectado al pasar cámara → ' + (bits.join(' • ') || 'sigue pasando sobre la factura...');
+            }
+          }
+        } catch {}
+        busy = false;
+      }, 1700);
+    } catch {
+      const fileInp = document.getElementById('fPhoto');
+      if (fileInp) fileInp.click();
+      openScanGuide();
+    }
+  }
+
+  async function captureStillPhotoFromCamera() {
+    const videoEl = document.getElementById('liveVideo');
+    if (!videoEl) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = videoEl.videoWidth || 1280;
+    canvas.height = videoEl.videoHeight || 720;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+    stopLiveCamera();
+    await processCapturedImageDataUrl(dataUrl);
   }
 
   function compressImage(file, maxWidth = 1280, quality = 0.85) {
@@ -594,9 +792,7 @@
     window._activePhotoMode = window._activePhotoMode === 'scanned' ? 'original' : 'scanned';
     const imgEl = document.getElementById('photoPreview');
     const btnEl = document.getElementById('toggleScanBtn');
-    if (imgEl) {
-      imgEl.src = getCurrentPhotoForUse();
-    }
+    if (imgEl) imgEl.src = getCurrentPhotoForUse();
     if (btnEl) {
       btnEl.textContent = window._activePhotoMode === 'scanned'
         ? '🔄 Ver foto normal'
@@ -604,7 +800,6 @@
     }
   }
 
-  // Activa ingreso manual y resalta los 4 campos prioritarios
   function enableManualEntry(reasonMsg) {
     const manualBanner = document.getElementById('manualBanner');
     if (manualBanner) {
@@ -612,8 +807,7 @@
       manualBanner.textContent = reasonMsg || '✍️ Modo manual activo: completa Fecha, Monto, Establecimiento y Forma de pago (Efectivo o Tarjeta / NEONET).';
     }
 
-    const ids = ['fDate', 'fAmount', 'fMerchant', 'fMethod'];
-    ids.forEach(id => {
+    ['fDate', 'fAmount', 'fMerchant', 'fMethod', 'fNit'].forEach(id => {
       const el = document.getElementById(id);
       if (el) {
         el.classList.add('field-highlight');
@@ -655,7 +849,7 @@
     const payTxt = method === 'tarjeta' ? 'Tarjeta (NEONET / POS)' : 'Efectivo';
     doc.text(`Establecimiento: ${merchant} | Fecha: ${date} | Monto: ${amountTxt}`, 40, y);
     y += 15;
-    doc.text(`Forma de pago: ${payTxt}${nit ? ` | NIT: ${nit}` : ''}${note ? ` | Nota: ${note}` : ''}`, 40, y);
+    doc.text(`Forma de pago: ${payTxt}${nit ? ` | NIT comprador: ${nit}` : ''}${note ? ` | Nota: ${note}` : ''}`, 40, y);
     y += 18;
 
     if (photoToUse) {
@@ -673,12 +867,30 @@
     showToast('PDF del documento descargado');
   }
 
-  // Prioriza: 1) Fecha de emisión, 2) Monto, 3) Establecimiento, 4) Forma de pago (Efectivo vs Tarjeta / NEONET)
+  function extractBuyerNit(lines, fullText) {
+    for (const line of lines) {
+      if (/\b(cliente|comprador|receptor|facturar\s*a|a\s*nombre\s*de)\b/i.test(line)) {
+        const m = line.match(/\bNIT\s*[:#-]?\s*([0-9]{4,12}-?[0-9Kk]?|C\/?F)\b/i);
+        if (m) return m[1].toUpperCase();
+      }
+    }
+
+    const allNits = [...fullText.matchAll(/\bNIT\s*[:#-]?\s*([0-9]{4,12}-?[0-9Kk]?|C\/?F)\b/gi)].map(x => x[1].toUpperCase());
+    if (allNits.length >= 2) {
+      return allNits[allNits.length - 1];
+    }
+
+    if (/\b(c\/?f|consumidor\s*final)\b/i.test(fullText) && allNits.length <= 1) {
+      return '';
+    }
+
+    return '';
+  }
+
   function parseReceiptText(rawText) {
     const text = String(rawText || '');
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
-    // 1. Fecha de emisión (YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY o DD.MM.YYYY)
     let dateVal = '';
     const isoMatch = text.match(/\b(20\d{2})[-/.](0[1-9]|1[0-2])[-/.](0[1-9]|[12]\d|3[01])\b/);
     const dmyMatch = text.match(/\b(0[1-9]|[12]\d|3[01])[-/.](0[1-9]|1[0-2])[-/.](20\d{2})\b/);
@@ -688,7 +900,6 @@
       dateVal = `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
     }
 
-    // 2. Monto (prioriza líneas con TOTAL / TOTAL A PAGAR / Q, luego valores decimales)
     let amountVal = '';
     const decRegex = /\b\d{1,6}(?:,\d{3})*[.,]\d{2}\b/g;
     const parseNum = (raw) => {
@@ -720,7 +931,6 @@
       }
     }
 
-    // 3. Establecimiento (prioriza primeras líneas con nombre comercial válido)
     let merchantVal = '';
     for (const line of lines.slice(0, 8)) {
       if (line.length < 3 || line.length > 48) continue;
@@ -731,33 +941,23 @@
       break;
     }
 
-    // 4. Forma de pago: verifica si fue con tarjeta (NEONET / POS / tarjeta) o efectivo
     const hasCardSignal = /\b(neonet|pago\s*neonet|visa|mastercard|amex|american\s*express|tarjeta|cr[eé]dito|d[eé]bito|pos|autorizaci[oó]n|cuotas|bac|credomatic|bi|bam|promerica|g&t)\b/i.test(text);
     const hasCashSignal = /\b(efectivo|cash|cambio|vuelto)\b/i.test(text);
     const methodVal = hasCardSignal ? 'tarjeta' : (hasCashSignal ? 'efectivo' : 'efectivo');
 
-    // NIT opcional
-    let nit = '';
-    const nitMatch = text.match(/\bNIT\s*[:#-]?\s*([0-9]{4,12}-?[0-9Kk]?|C\/?F)\b/i);
-    if (nitMatch) nit = nitMatch[1].toUpperCase();
-
-    const detectedCount = [dateVal, amountVal, merchantVal, hasCardSignal || hasCashSignal].filter(Boolean).length;
+    const buyerNit = extractBuyerNit(lines, text);
 
     return {
       date: dateVal,
       amount: amountVal,
       merchant: merchantVal,
       method: methodVal,
-      nit,
-      hasCardSignal,
-      detectedCount
+      buyerNit,
+      hasCardSignal
     };
   }
 
-  async function handlePhotoChange(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-
+  async function processCapturedImageDataUrl(rawDataUrl) {
     const tipBox = document.getElementById('photoTipBox');
     const statusBox = document.getElementById('ocrStatus');
     const manualBanner = document.getElementById('manualBanner');
@@ -765,16 +965,14 @@
     const scanBar = document.getElementById('scanBar');
 
     if (manualBanner) manualBanner.style.display = 'none';
-
     if (tipBox) {
       tipBox.style.display = 'block';
-      tipBox.textContent = '💡 Recuerda: coloca la factura en una superficie plana y con buena iluminación (sin sombras ni arrugas) para que detecte bien los datos.';
+      tipBox.textContent = '💡 Recuerda: superficie plana, buena iluminación y pasada suave sobre toda la factura para mejor detección.';
     }
 
     try {
-      const compressed = await compressImage(file);
-      const scanned = await applyClearScannerFilter(compressed);
-      window._tempPhoto = compressed;
+      const scanned = await applyClearScannerFilter(rawDataUrl);
+      window._tempPhoto = rawDataUrl;
       window._scannedPhoto = scanned;
       window._activePhotoMode = 'scanned';
 
@@ -782,59 +980,50 @@
         imgEl.src = scanned;
         imgEl.style.display = 'block';
       }
-      if (scanBar) {
-        scanBar.style.display = 'block';
-      }
+      if (scanBar) scanBar.style.display = 'block';
       if (statusBox) {
         statusBox.style.display = 'block';
-        statusBox.textContent = 'Escáner claro aplicado. Buscando Fecha, Monto, Establecimiento y Forma de pago...';
+        statusBox.textContent = 'Procesando foto fija y consolidando datos de la factura...';
       }
 
       if (window.Tesseract) {
-        const result = await Tesseract.recognize(scanned, 'spa+eng');
-        const parsed = parseReceiptText(result && result.data ? result.data.text : '');
+        const res = await Tesseract.recognize(scanned, 'spa+eng');
+        const stillText = res && res.data ? res.data.text : '';
+        const combinedText = [...window._collectedTexts, stillText].filter(Boolean).join('\n');
+        const parsed = parseReceiptText(combinedText);
 
-        if (parsed.date) {
-          document.getElementById('fDate').value = parsed.date;
-        }
-        if (parsed.amount) {
-          document.getElementById('fAmount').value = parsed.amount;
-        }
-        if (parsed.merchant) {
-          document.getElementById('fMerchant').value = parsed.merchant;
-        }
-        if (parsed.method) {
-          document.getElementById('fMethod').value = parsed.method;
-        }
-        if (parsed.nit) {
-          document.getElementById('fNit').value = parsed.nit;
-        }
+        if (parsed.date) document.getElementById('fDate').value = parsed.date;
+        if (parsed.amount) document.getElementById('fAmount').value = parsed.amount;
+        if (parsed.merchant) document.getElementById('fMerchant').value = parsed.merchant;
+        if (parsed.method) document.getElementById('fMethod').value = parsed.method;
+        if (parsed.buyerNit) document.getElementById('fNit').value = parsed.buyerNit;
 
-        const paySummary = parsed.hasCardSignal ? 'Tarjeta (NEONET/POS)' : 'Efectivo';
-        const missingPriority = [];
-        if (!parsed.date) missingPriority.push('Fecha');
-        if (!parsed.amount) missingPriority.push('Monto');
-        if (!parsed.merchant) missingPriority.push('Establecimiento');
+        const paySummary = parsed.hasCardSignal ? 'Tarjeta (NEONET)' : 'Efectivo';
+        const missing = [];
+        if (!parsed.date) missing.push('Fecha');
+        if (!parsed.amount) missing.push('Monto');
+        if (!parsed.merchant) missing.push('Establecimiento');
 
         if (statusBox) {
-          statusBox.textContent = missingPriority.length === 0
-            ? `Detectado: ${parsed.merchant || 'Comercio'} • $${parsed.amount} • ${parsed.date} • ${paySummary}.`
-            : `Lectura parcial (falta revisar: ${missingPriority.join(', ')}). Forma de pago: ${paySummary}. Usa "Ingresar datos a mano" si hace falta.`;
+          statusBox.textContent = missing.length === 0
+            ? `Detectado: ${parsed.merchant} • $${parsed.amount} • ${parsed.date} • ${paySummary}${parsed.buyerNit ? ' • NIT comprador: ' + parsed.buyerNit : ''}.`
+            : `Faltó detectar (${missing.join(', ')}) • Pago: ${paySummary}. Usa "Ingresar datos a mano" para completar.`;
         }
 
-        if (missingPriority.length >= 2) {
-          enableManualEntry('No se detectaron todos los datos clave en la foto. Completa o ajusta los campos a mano.');
+        if (missing.length >= 2) {
+          enableManualEntry('No se detectaron todos los datos automáticamente. Completa o ajusta a mano.');
         }
-      } else if (statusBox) {
-        statusBox.textContent = 'Documento escaneado listo. Usa "Ingresar datos a mano" para completar los campos.';
       }
     } catch {
-      if (statusBox) {
-        statusBox.style.display = 'block';
-        statusBox.textContent = 'Foto guardada. Usa "Ingresar datos a mano" para escribir los datos.';
-      }
-      enableManualEntry('No se pudo leer el texto de la imagen. Ingresa los datos a mano.');
+      enableManualEntry('No se pudo leer el texto de la foto. Ingresa los datos a mano.');
     }
+  }
+
+  async function handlePhotoChange(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    const compressed = await compressImage(file);
+    await processCapturedImageDataUrl(compressed);
   }
 
   function render() {
@@ -873,10 +1062,19 @@
     const today = new Date().toISOString().slice(0, 10);
     el.innerHTML = [
       '<div class="card">',
-        '<h3>Escanear factura o registrar gasto</h3>',
-        '<label>Tomar foto o elegir factura/documento</label>',
+        '<h3>Pasar cámara sobre factura o registrar gasto</h3>',
+        '<button type="button" class="btn btn-primary" onclick="startCameraThenShowPopup()">📷 Pasar cámara sobre la factura</button>',
+        '<label style="margin-top:4px;">O elegir archivo de imagen</label>',
         '<input type="file" id="fPhoto" accept="image/*" capture="environment" onchange="handlePhotoChange(event)" />',
-        '<button type="button" class="btn btn-secondary" onclick="enableManualEntry(\'✍️ Ingreso manual activado: escribe los datos de la factura aquí abajo.\')">✍️ Ingresar datos a mano</button>',
+
+        '<div id="liveCamBox" class="live-cam-box">',
+          '<video id="liveVideo" class="live-video" playsinline muted></video>',
+          '<div id="liveStatus" class="live-status">Preparando cámara...</div>',
+          '<button type="button" class="btn btn-ok" onclick="captureStillPhotoFromCamera()">📸 Tomar foto fija ahora (sin video)</button>',
+          '<button type="button" class="btn btn-danger" onclick="stopLiveCamera()">Cerrar cámara</button>',
+        '</div>',
+
+        '<button type="button" class="btn btn-secondary" onclick="enableManualEntry(\'✍️ Ingreso manual activado: escribe Fecha, Monto, Establecimiento y Forma de pago.\')">✍️ Ingresar datos a mano</button>',
         '<div id="photoTipBox" class="photo-tip-box"></div>',
         '<img id="photoPreview" class="receipt-img" style="display:none;margin-bottom:10px;" />',
         '<div id="scanBar" class="scan-bar">',
@@ -901,8 +1099,8 @@
           '<div><label>Categoría</label><select id="fCategory"><option>Supermercado</option><option>Comida</option><option>Transporte</option><option>Salud</option><option>Hogar</option><option>Varios</option></select></div>',
         '</div>',
 
-        '<label>NIT (opcional — si no aparece, déjalo vacío)</label>',
-        '<input type="text" id="fNit" placeholder="Opcional / C/F" />',
+        '<label>NIT del comprador (opcional — no del emisor)</label>',
+        '<input type="text" id="fNit" placeholder="NIT comprador / opcional / C/F" />',
         '<label>Nota breve (opcional)</label>',
         '<input type="text" id="fNote" placeholder="Detalle adicional" />',
         '<button type="button" class="btn btn-ok" onclick="saveNewExpense()">Guardar gasto</button>',
@@ -911,6 +1109,7 @@
   }
 
   function saveNewExpense() {
+    stopLiveCamera();
     const date = document.getElementById('fDate').value;
     const amount = parseFloat(document.getElementById('fAmount').value);
     const method = document.getElementById('fMethod').value;
@@ -940,6 +1139,7 @@
     window._tempPhoto = '';
     window._scannedPhoto = '';
     window._activePhotoMode = 'scanned';
+    window._collectedTexts = [];
     saveExpenses();
     showToast('Gasto guardado (historial de 6 meses activo)');
     nav('home');
@@ -1032,7 +1232,7 @@
           doc.addPage();
           y = 44;
         }
-        const nitText = tx.nit ? ' | NIT: ' + tx.nit : '';
+        const nitText = tx.nit ? ' | NIT comprador: ' + tx.nit : '';
         doc.setFontSize(10.5);
         doc.text((idx + 1) + '. ' + tx.date + ' - ' + tx.merchant + ' ($' + fmtMoney(tx.amount) + ')', 40, y);
         y += 14;
@@ -1071,7 +1271,7 @@
         '<div class="tx-item">',
           '<div class="tx-top"><span>' + escapeHtml(tx.merchant) + '</span><span>$' + fmtMoney(tx.amount) + '</span></div>',
           '<div class="muted" style="margin-top:3px;">' + tx.date + ' • ' + escapeHtml(tx.category) + ' ' + badge + '</div>',
-          tx.nit ? '<div class="muted" style="margin-top:2px;">NIT: ' + escapeHtml(tx.nit) + '</div>' : '',
+          tx.nit ? '<div class="muted" style="margin-top:2px;">NIT comprador: ' + escapeHtml(tx.nit) + '</div>' : '',
           tx.note ? '<div class="muted" style="margin-top:2px;">' + escapeHtml(tx.note) + '</div>' : '',
           photoBtn,
         '</div>'
@@ -1156,7 +1356,7 @@
           '<div><strong>Fecha de emisión:</strong> ' + item.date + '</div>',
           '<div><strong>Forma de pago:</strong> ' + (item.method === 'tarjeta' ? 'Tarjeta (NEONET)' : 'Efectivo') + '</div>',
           '<div><strong>Categoría:</strong> ' + escapeHtml(item.category) + '</div>',
-          item.nit ? '<div><strong>NIT:</strong> ' + escapeHtml(item.nit) + '</div>' : '',
+          item.nit ? '<div><strong>NIT comprador:</strong> ' + escapeHtml(item.nit) + '</div>' : '',
           item.note ? '<div><strong>Nota:</strong> ' + escapeHtml(item.note) + '</div>' : '',
         '</div>'
       ].join('');
