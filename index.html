@@ -264,26 +264,40 @@
 
     .btn-home-bottom {
       width: 100%;
-      min-height: 50px;
+      min-height: 52px;
       padding: 11px 16px;
       border: 3px solid #0b1630;
       border-radius: 14px;
       background: var(--accent);
       color: #0b1630;
-      font-size: 1.05rem;
+      font-size: 1.06rem;
       font-weight: 900;
       letter-spacing: 0.4px;
       cursor: pointer;
       margin-top: 2px;
       margin-bottom: 4px;
-      box-shadow: 0 4px 12px rgba(11, 22, 48, 0.2);
+      box-shadow: 0 4px 12px rgba(11, 22, 48, 0.22);
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: 10px;
     }
 
     .btn-home-bottom:active { transform: scale(0.98); }
+
+    .back-glyph {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: #0b1630;
+      color: var(--accent);
+      font-size: 1.15rem;
+      font-weight: 900;
+      line-height: 1;
+    }
 
     .sub-actions {
       display: grid;
@@ -374,11 +388,21 @@
 <div class="toast" id="toast"></div>
 
 <script>
-  const STORAGE_KEY = 'mini_app_gastos_fijo_v1';
-  const BACKUP_KEY = 'mini_app_gastos_respaldo_auto_v1';
+  // Claves permanentes: NO cambiar en futuras actualizaciones
+  const DB_KEY = 'mis_gastos_db_permanente';
+  const DB_BACKUP_KEY = 'mis_gastos_db_respaldo_auto';
+  const LEGACY_KEYS = [
+    'mini_app_gastos_fijo_v1',
+    'mini_app_gastos_respaldo_auto_v1',
+    'mini_app_gastos_manual_v7',
+    'mini_app_gastos_manual_v6',
+    'mini_app_gastos_manual_v5',
+    'mini_app_gastos_manual_v4',
+    'mini_app_gastos_manual_v3'
+  ];
   const MAX_MONTHS = 6;
 
-  let expenses = deduplicateAndPrune(loadExpenses());
+  let expenses = loadExpenses();
   saveExpenses();
 
   let currentView = 'home';
@@ -392,7 +416,7 @@
     return d.toISOString().slice(0, 10);
   }
 
-  function deduplicateAndPrune(list) {
+  function normalizeAndDeduplicate(list) {
     const cutoff = getCutoffDateStr();
     const seenIds = new Set();
     const result = [];
@@ -410,41 +434,75 @@
     return result;
   }
 
-  function parseJsonSafe(raw) {
+  function parseArrayJson(raw) {
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : null;
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function readWindowNameBackup() {
+    if (!window.name || !window.name.startsWith('MIS_GASTOS_DB_V1:')) return null;
+    return parseArrayJson(window.name.slice('MIS_GASTOS_DB_V1:'.length));
+  }
+
+  function writeWindowNameBackup(serialized) {
+    try {
+      window.name = 'MIS_GASTOS_DB_V1:' + serialized;
+    } catch {
+      // Ignorar si window.name está restringido
+    }
   }
 
   function loadExpenses() {
     try {
-      const mainList = parseJsonSafe(localStorage.getItem(STORAGE_KEY));
-      const backupList = parseJsonSafe(localStorage.getItem(BACKUP_KEY));
+      const mainList = parseArrayJson(localStorage.getItem(DB_KEY));
+      const backupList = parseArrayJson(localStorage.getItem(DB_BACKUP_KEY));
+      const winList = readWindowNameBackup();
 
-      if (mainList && mainList.length > 0) {
-        return mainList;
+      const legacyLists = [];
+      for (const k of LEGACY_KEYS) {
+        const arr = parseArrayJson(localStorage.getItem(k));
+        if (arr && arr.length > 0) legacyLists.push(arr);
       }
-      if (backupList && backupList.length > 0) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(backupList));
-        return backupList;
+
+      const basePool =
+        (mainList && mainList.length > 0) ? mainList :
+        (backupList && backupList.length > 0) ? backupList :
+        (winList && winList.length > 0) ? winList :
+        [];
+
+      const merged = [...basePool];
+      for (const leg of legacyLists) {
+        merged.push(...leg);
       }
-      if (!mainList) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
-      }
-      if (!backupList) {
-        localStorage.setItem(BACKUP_KEY, JSON.stringify([]));
-      }
-      return mainList || backupList || [];
+
+      return normalizeAndDeduplicate(merged);
     } catch {
       return [];
     }
   }
 
   function saveExpenses() {
-    expenses = deduplicateAndPrune(expenses);
+    expenses = normalizeAndDeduplicate(expenses);
     const serialized = JSON.stringify(expenses);
-    localStorage.setItem(STORAGE_KEY, serialized);
-    localStorage.setItem(BACKUP_KEY, serialized);
+    try {
+      localStorage.setItem(DB_KEY, serialized);
+      localStorage.setItem(DB_BACKUP_KEY, serialized);
+    } catch {
+      const light = expenses.map(({ photo, ...rest }) => rest);
+      const lightSerialized = JSON.stringify(light);
+      try {
+        localStorage.setItem(DB_KEY, lightSerialized);
+        localStorage.setItem(DB_BACKUP_KEY, lightSerialized);
+      } catch {
+        // Sin espacio disponible
+      }
+    }
+    writeWindowNameBackup(serialized);
   }
 
   function showToast(msg) {
@@ -480,7 +538,7 @@
     if (bottomSlot) {
       bottomSlot.innerHTML = view === 'home'
         ? ''
-        : '<button type="button" class="btn-home-bottom" onclick="goHome()">← IR A INICIO</button>';
+        : '<button type="button" class="btn-home-bottom" onclick="goHome()"><span class="back-glyph">⬅</span><span>IR A INICIO</span></button>';
     }
 
     render();
@@ -513,7 +571,7 @@
 
   function getTopMerchants(limit = 8) {
     const counts = new Map();
-    for (const item of deduplicateAndPrune(expenses)) {
+    for (const item of normalizeAndDeduplicate(expenses)) {
       const name = (item.merchant || '').trim();
       if (!name) continue;
       const key = name.toLowerCase();
@@ -675,50 +733,15 @@
     openCameraForInvoice();
   }
 
-  function clearAddFormFields() {
-    const dEl = document.getElementById('mDate');
-    const aEl = document.getElementById('mAmount');
-    const iEl = document.getElementById('mInvoice');
-    const mEl = document.getElementById('mMerchant');
-    const payEl = document.getElementById('mMethod');
-    const nEl = document.getElementById('mNote');
-    const inp = document.getElementById('draftPhotoInput');
-
-    if (dEl) dEl.value = getTodayStr();
-    if (aEl) aEl.value = '';
-    if (iEl) iEl.value = '';
-    if (mEl) mEl.value = '';
-    if (payEl) payEl.value = 'efectivo';
-    if (nEl) nEl.value = '';
-    if (inp) inp.value = '';
-    window._draftPhoto = '';
-  }
-
-  function resetToFreshInvoiceForm() {
-    window._savedCurrentForm = false;
-    window._draftPhoto = '';
-    clearAddFormFields();
-
-    const photoBlock = document.getElementById('photoPromptBlock');
-    const takeStep = document.getElementById('takePhotoStep');
-    const confirmStep = document.getElementById('confirmPhotoStep');
-    const acceptedBox = document.getElementById('draftPhotoAccepted');
-
-    if (photoBlock) photoBlock.style.display = 'block';
-    if (takeStep) takeStep.style.display = 'block';
-    if (confirmStep) confirmStep.style.display = 'none';
-    if (acceptedBox) acceptedBox.style.display = 'none';
-
-    const btn = document.getElementById('btnSaveOrNew');
-    if (btn) btn.textContent = 'GUARDAR FACTURA';
-
-    const mEl = document.getElementById('mMerchant');
-    if (mEl) mEl.focus();
-  }
-
   function handleSaveOrNewButton() {
     if (window._savedCurrentForm) {
-      resetToFreshInvoiceForm();
+      // Reinicia el formulario como si fuera la primera factura y vuelve el botón a GUARDAR FACTURA
+      const container = document.getElementById('viewContainer');
+      if (container) {
+        renderAdd(container);
+        const mEl = document.getElementById('mMerchant');
+        if (mEl) mEl.focus();
+      }
       return;
     }
     saveManualInvoice();
@@ -758,14 +781,14 @@
       });
       saveExpenses();
 
-      clearAddFormFields();
+      window._draftPhoto = '';
       window._savedCurrentForm = true;
 
       const photoBlock = document.getElementById('photoPromptBlock');
       if (photoBlock) photoBlock.style.display = 'none';
 
-      if (btn) btn.textContent = 'ingrear nueva factura';
-      showToast('Factura guardada y respaldada');
+      if (btn) btn.textContent = 'INGRESAR NUEVA FACTURA';
+      showToast('Factura guardada');
     } finally {
       window._isSaving = false;
       if (btn) btn.disabled = false;
@@ -834,7 +857,7 @@
     const qAmount = qAmountRaw !== '' ? parseFloat(qAmountRaw) : null;
     const qDate = (document.getElementById('qDate')?.value || '').trim();
 
-    const matches = deduplicateAndPrune(expenses).filter(item => {
+    const matches = normalizeAndDeduplicate(expenses).filter(item => {
       if (qMerchant && !(item.merchant || '').toLowerCase().includes(qMerchant)) return false;
       if (qAmount !== null && !isNaN(qAmount) && Math.abs(Number(item.amount) - qAmount) > 0.009) return false;
       if (qDate && item.date !== qDate) return false;
@@ -874,7 +897,7 @@
     const end = document.getElementById('hEnd')?.value || '';
     const payFilter = document.getElementById('hMethod')?.value || 'all';
 
-    return deduplicateAndPrune(expenses).filter(x => {
+    return normalizeAndDeduplicate(expenses).filter(x => {
       if (start && x.date < start) return false;
       if (end && x.date > end) return false;
       if (payFilter !== 'all' && x.method !== payFilter) return false;
@@ -1046,7 +1069,7 @@
     const startB = document.getElementById('cStartB')?.value || '';
     const endB = document.getElementById('cEndB')?.value || '';
 
-    const cleanList = deduplicateAndPrune(expenses);
+    const cleanList = normalizeAndDeduplicate(expenses);
     const itemsA = cleanList.filter(x => (!startA || x.date >= startA) && (!endA || x.date <= endA));
     const itemsB = cleanList.filter(x => (!startB || x.date >= startB) && (!endB || x.date <= endB));
 
@@ -1077,7 +1100,7 @@
   }
 
   function renderDelete(el) {
-    const cleanList = deduplicateAndPrune(expenses).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const cleanList = normalizeAndDeduplicate(expenses).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const listHtml = cleanList.length
       ? cleanList.map(tx => [
           '<div class="tx-item">',
@@ -1117,7 +1140,7 @@
   function deleteInvoicesInRange() {
     const start = document.getElementById('dStart')?.value || '';
     const end = document.getElementById('dEnd')?.value || '';
-    const toDelete = deduplicateAndPrune(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
+    const toDelete = normalizeAndDeduplicate(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
 
     if (!toDelete.length) {
       showToast('No hay facturas en ese rango de fechas');
