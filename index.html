@@ -217,6 +217,18 @@
 
     .muted { color: var(--muted); font-size: 0.85rem; }
 
+    .photo-tip-box {
+      background: #fff8e1;
+      border: 1px solid #ffe082;
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+      color: #5d4037;
+      font-weight: 700;
+      margin-bottom: 10px;
+      display: none;
+    }
+
     .ocr-box {
       background: var(--soft);
       border: 1px solid #bfd3ee;
@@ -227,6 +239,11 @@
       font-weight: 700;
       margin-bottom: 10px;
       display: none;
+    }
+
+    .scan-bar {
+      display: none;
+      margin-bottom: 10px;
     }
 
     .row-2 {
@@ -269,7 +286,6 @@
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-ok { background: var(--ok); color: #fff; }
 
-    /* Botón INICIO grande y colocado más arriba en el flujo normal */
     .btn-home-bottom {
       width: 100%;
       min-height: 58px;
@@ -392,6 +408,8 @@
   let expenses = pruneToSixMonths(loadExpenses());
   let currentView = 'home';
   window._tempPhoto = '';
+  window._scannedPhoto = '';
+  window._activePhotoMode = 'scanned';
 
   function getCutoffDateStr() {
     const d = new Date();
@@ -442,6 +460,8 @@
 
   function goHome() {
     window._tempPhoto = '';
+    window._scannedPhoto = '';
+    window._activePhotoMode = 'scanned';
     nav('home');
   }
 
@@ -453,7 +473,7 @@
 
     const titles = {
       home: 'MENÚ PRINCIPAL • ÚLTIMOS 6 MESES',
-      add: 'REGISTRAR GASTO / LECTURA DE FOTO',
+      add: 'ESCANEAR / REGISTRAR GASTO',
       range: 'CONSULTA POR FECHAS Y PDF',
       compare: 'MES PASADO VS. MES ACTUAL',
       report: 'INFORME Y DESCARGA PDF',
@@ -487,7 +507,7 @@
     return (names[Number(parts[1]) - 1] || parts[1]) + ' ' + parts[0];
   }
 
-  function compressImage(file, maxWidth = 1000, quality = 0.75) {
+  function compressImage(file, maxWidth = 1200, quality = 0.82) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
@@ -509,9 +529,116 @@
     });
   }
 
+  // Filtro tipo escáner claro (blanco/claro con texto oscuro de alto contraste)
+  function applyClearScannerFilter(dataUrl) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = imgData.data;
+
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          let v;
+          if (lum > 155) {
+            v = 255;
+          } else if (lum < 85) {
+            v = 20;
+          } else {
+            v = Math.min(255, Math.max(0, Math.round((lum - 85) * (235 / 70) + 20)));
+          }
+          d[i] = v;
+          d[i + 1] = v;
+          d[i + 2] = v;
+        }
+
+        ctx.putImageData(imgData, 0, 0);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  function getCurrentPhotoForUse() {
+    if (window._activePhotoMode === 'scanned' && window._scannedPhoto) {
+      return window._scannedPhoto;
+    }
+    return window._tempPhoto || window._scannedPhoto || '';
+  }
+
+  function togglePhotoMode() {
+    if (!window._tempPhoto || !window._scannedPhoto) return;
+    window._activePhotoMode = window._activePhotoMode === 'scanned' ? 'original' : 'scanned';
+    const imgEl = document.getElementById('photoPreview');
+    const btnEl = document.getElementById('toggleScanBtn');
+    if (imgEl) {
+      imgEl.src = getCurrentPhotoForUse();
+    }
+    if (btnEl) {
+      btnEl.textContent = window._activePhotoMode === 'scanned'
+        ? '🔄 Ver foto normal'
+        : '✨ Ver modo escáner claro';
+    }
+  }
+
+  function downloadSingleScanPDF() {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      showToast('No cargó la librería PDF; revisa tu conexión');
+      return;
+    }
+
+    const photoToUse = getCurrentPhotoForUse();
+    const merchant = (document.getElementById('fMerchant')?.value || 'Documento escaneado').trim();
+    const amount = document.getElementById('fAmount')?.value || '';
+    const date = document.getElementById('fDate')?.value || getTodayStr();
+    const method = document.getElementById('fMethod')?.value || 'efectivo';
+    const nit = (document.getElementById('fNit')?.value || '').trim();
+    const note = (document.getElementById('fNote')?.value || '').trim();
+
+    const jsPDF = window.jspdf.jsPDF;
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    let y = 40;
+
+    doc.setFontSize(15);
+    doc.text('Documento Escaneado — Mis Gastos', 40, y);
+    y += 20;
+
+    doc.setFontSize(10);
+    const amountTxt = amount ? `$${fmtMoney(amount)}` : 'No especificado';
+    const payTxt = method === 'tarjeta' ? 'Tarjeta (NEONET / POS)' : 'Efectivo';
+    doc.text(`Comercio: ${merchant} | Fecha: ${date} | Monto: ${amountTxt}`, 40, y);
+    y += 15;
+    doc.text(`Método: ${payTxt}${nit ? ` | NIT: ${nit}` : ''}${note ? ` | Nota: ${note}` : ''}`, 40, y);
+    y += 18;
+
+    if (photoToUse) {
+      try {
+        doc.addImage(photoToUse, 'JPEG', 40, y, 515, 620, undefined, 'FAST');
+      } catch {
+        doc.text('No se pudo incrustar la imagen en el PDF.', 40, y + 10);
+      }
+    } else {
+      doc.text('Toma o sube una foto primero para incluir el documento escaneado.', 40, y + 10);
+    }
+
+    const safeName = merchant.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'documento';
+    doc.save(`escaneo-${safeName}-${date}.pdf`);
+    showToast('PDF del documento descargado');
+  }
+
   function parseReceiptText(rawText) {
     const text = String(rawText || '');
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    const hasCardSignal = /\b(neonet|pago\s*neonet|visa|mastercard|amex|american\s*express|tarjeta|cr[eé]dito|d[eé]bito|pos|autorizaci[oó]n|cuotas|bac|credomatic|bi|bam|promerica|g&t)\b/i.test(text);
+    const methodVal = hasCardSignal ? 'tarjeta' : 'efectivo';
 
     let nit = '';
     const nitMatch = text.match(/\bNIT\s*[:#-]?\s*([0-9]{4,12}-?[0-9Kk]?|C\/?F)\b/i);
@@ -528,15 +655,26 @@
 
     let amountVal = '';
     const totalLine = lines.find(l => /\btotal\b/i.test(l));
-    const numRegex = /\b\d{1,6}(?:,\d{3})*\.\d{2}\b/g;
+    const decRegex = /\b\d{1,6}(?:,\d{3})*[.,]\d{2}\b/g;
 
     if (totalLine) {
-      const m = totalLine.match(numRegex);
-      if (m && m.length) amountVal = parseFloat(m[m.length - 1].replace(/,/g, '')).toFixed(2);
+      const m = totalLine.match(decRegex);
+      if (m && m.length) {
+        const clean = m[m.length - 1].replace(/,/g, '');
+        const lastDot = clean.lastIndexOf('.');
+        const norm = lastDot >= 0 ? clean.slice(0, lastDot).replace(/\./g, '') + clean.slice(lastDot) : clean;
+        const val = parseFloat(norm);
+        if (!isNaN(val) && val > 0) amountVal = val.toFixed(2);
+      }
     }
     if (!amountVal) {
-      const allNums = (text.match(numRegex) || [])
-        .map(n => parseFloat(n.replace(/,/g, '')))
+      const allNums = (text.match(decRegex) || [])
+        .map(n => {
+          const clean = n.replace(/,/g, '');
+          const lastDot = clean.lastIndexOf('.');
+          const norm = lastDot >= 0 ? clean.slice(0, lastDot).replace(/\./g, '') + clean.slice(lastDot) : clean;
+          return parseFloat(norm);
+        })
         .filter(n => !isNaN(n) && n > 0 && n < 1000000);
       if (allNums.length) amountVal = Math.max(...allNums).toFixed(2);
     }
@@ -544,36 +682,50 @@
     let merchantVal = '';
     for (const line of lines) {
       if (line.length < 3 || line.length > 45) continue;
-      if (/^(factura|recibo|ticket|nit|fecha|serie|autorizaci[oó]n|total|c\/?f)/i.test(line)) continue;
+      if (/^(factura|recibo|ticket|nit|fecha|serie|autorizaci[oó]n|total|c\/?f|neonet|pago\s*neonet)/i.test(line)) continue;
       if (/^\d+[./-]\d+/.test(line)) continue;
       merchantVal = line;
       break;
     }
 
-    return { merchant: merchantVal, amount: amountVal, date: dateVal, nit };
+    return { merchant: merchantVal, amount: amountVal, date: dateVal, nit, method: methodVal, hasCardSignal };
   }
 
   async function handlePhotoChange(e) {
     const file = e.target.files[0];
     if (!file) return;
 
+    const tipBox = document.getElementById('photoTipBox');
     const statusBox = document.getElementById('ocrStatus');
     const imgEl = document.getElementById('photoPreview');
+    const scanBar = document.getElementById('scanBar');
+
+    if (tipBox) {
+      tipBox.style.display = 'block';
+      tipBox.textContent = '💡 Recuerda: coloca la factura en una superficie plana y con buena iluminación (sin sombras ni arrugas) para que detecte bien los datos.';
+    }
 
     try {
       const compressed = await compressImage(file);
+      const scanned = await applyClearScannerFilter(compressed);
       window._tempPhoto = compressed;
+      window._scannedPhoto = scanned;
+      window._activePhotoMode = 'scanned';
+
       if (imgEl) {
-        imgEl.src = compressed;
+        imgEl.src = scanned;
         imgEl.style.display = 'block';
+      }
+      if (scanBar) {
+        scanBar.style.display = 'block';
       }
       if (statusBox) {
         statusBox.style.display = 'block';
-        statusBox.textContent = 'Leyendo factura con cámara/OCR...';
+        statusBox.textContent = 'Escáner claro aplicado. Leyendo datos de la factura...';
       }
 
       if (window.Tesseract) {
-        const result = await Tesseract.recognize(compressed, 'spa+eng');
+        const result = await Tesseract.recognize(scanned, 'spa+eng');
         const parsed = parseReceiptText(result && result.data ? result.data.text : '');
 
         if (parsed.merchant && !document.getElementById('fMerchant').value) {
@@ -588,14 +740,17 @@
         if (parsed.nit) {
           document.getElementById('fNit').value = parsed.nit;
         }
+        if (parsed.method) {
+          document.getElementById('fMethod').value = parsed.method;
+        }
 
         if (statusBox) {
-          statusBox.textContent = parsed.nit
-            ? 'Datos detectados (NIT: ' + parsed.nit + '). Revisa y guarda.'
-            : 'Datos detectados (sin NIT o no visible — campo opcional). Revisa y guarda.';
+          const payText = parsed.hasCardSignal ? 'Tarjeta (NEONET/POS detectado)' : 'Efectivo (sin indicador de tarjeta)';
+          const nitText = parsed.nit ? 'NIT: ' + parsed.nit : 'NIT opcional / sin NIT';
+          statusBox.textContent = 'Lectura lista • ' + payText + ' • ' + nitText + '. Puedes descargar el PDF o guardar.';
         }
       } else if (statusBox) {
-        statusBox.textContent = 'Foto cargada. Completa o revisa los campos y guarda.';
+        statusBox.textContent = 'Documento escaneado listo. Revisa los campos, descarga el PDF o guarda.';
       }
     } catch {
       if (statusBox) {
@@ -624,7 +779,7 @@
 
     el.innerHTML = [
       '<div class="grid-menu">',
-        '<div class="tile" onclick="nav(\'add\')"><div class="tile-icon">📷</div><div class="tile-label">Registrar Gasto</div></div>',
+        '<div class="tile" onclick="nav(\'add\')"><div class="tile-icon">📄</div><div class="tile-label">Escanear / Gasto</div></div>',
         '<div class="tile" onclick="nav(\'range\')"><div class="tile-icon">📅</div><div class="tile-label">Consultar y PDF</div></div>',
         '<div class="tile" onclick="nav(\'compare\')"><div class="tile-icon">⚖️</div><div class="tile-label">Mes vs. Mes</div></div>',
         '<div class="tile" onclick="nav(\'report\')"><div class="tile-icon">📑</div><div class="tile-label">Informe</div></div>',
@@ -641,24 +796,31 @@
     const today = new Date().toISOString().slice(0, 10);
     el.innerHTML = [
       '<div class="card">',
-        '<h3>Tomar foto y completar datos clave</h3>',
-        '<label>Tomar foto o elegir factura</label>',
+        '<h3>Escanear documento y registrar gasto</h3>',
+        '<label>Tomar foto o elegir factura/documento</label>',
         '<input type="file" id="fPhoto" accept="image/*" capture="environment" onchange="handlePhotoChange(event)" />',
+        '<div id="photoTipBox" class="photo-tip-box"></div>',
         '<img id="photoPreview" class="receipt-img" style="display:none;margin-bottom:10px;" />',
+        '<div id="scanBar" class="scan-bar">',
+          '<div class="sub-actions" style="margin-top:0;">',
+            '<button type="button" id="toggleScanBtn" class="btn btn-secondary" onclick="togglePhotoMode()">🔄 Ver foto normal</button>',
+            '<button type="button" class="btn btn-primary" onclick="downloadSingleScanPDF()">📄 Descargar en PDF</button>',
+          '</div>',
+        '</div>',
         '<div id="ocrStatus" class="ocr-box"></div>',
         '<div class="row-2">',
           '<div><label>Fecha</label><input type="date" id="fDate" value="' + today + '" /></div>',
           '<div><label>Monto</label><input type="number" step="0.01" id="fAmount" placeholder="0.00" /></div>',
         '</div>',
         '<div class="row-2">',
-          '<div><label>Método de pago</label><select id="fMethod"><option value="tarjeta">Tarjeta de crédito</option><option value="efectivo">Efectivo</option></select></div>',
+          '<div><label>Método de pago</label><select id="fMethod"><option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta de crédito</option></select></div>',
           '<div><label>Categoría</label><select id="fCategory"><option>Supermercado</option><option>Comida</option><option>Transporte</option><option>Salud</option><option>Hogar</option><option>Varios</option></select></div>',
         '</div>',
         '<label>Comercio / Concepto</label>',
         '<input type="text" id="fMerchant" placeholder="Ej. Supermercado, Farmacia..." />',
         '<label>NIT (opcional — si el documento no tiene, déjalo vacío)</label>',
         '<input type="text" id="fNit" placeholder="Opcional / C/F" />',
-        '<label>Nota breve (opcional)</label>',
+        '<label>Nota breve (opcional — ej. Pago NEONET)</label>',
         '<input type="text" id="fNote" placeholder="Detalle rápido" />',
         '<button type="button" class="btn btn-ok" onclick="saveNewExpense()">Guardar gasto</button>',
       '</div>'
@@ -673,6 +835,7 @@
     const merchant = (document.getElementById('fMerchant').value || 'Gasto sin nombre').trim();
     const nit = (document.getElementById('fNit').value || '').trim();
     const note = (document.getElementById('fNote').value || '').trim();
+    const savedPhoto = getCurrentPhotoForUse();
 
     if (!date || isNaN(amount) || amount <= 0) {
       showToast('Ingresa fecha y un monto válido');
@@ -688,11 +851,13 @@
       merchant,
       nit,
       note,
-      photo: window._tempPhoto || ''
+      photo: savedPhoto
     });
     window._tempPhoto = '';
+    window._scannedPhoto = '';
+    window._activePhotoMode = 'scanned';
     saveExpenses();
-    showToast('Gasto guardado (historial de 6 meses activo)');
+    showToast('Gasto y escaneo guardados (historial de 6 meses activo)');
     nav('home');
   }
 
@@ -815,7 +980,7 @@
         ? '<span class="badge badge-tc">TARJETA</span>'
         : '<span class="badge badge-ef">EFECTIVO</span>';
       const photoBtn = tx.photo
-        ? '<button type="button" class="btn btn-secondary" style="margin-top:6px;margin-bottom:0;" onclick="openSingleReceipt(' + tx.id + ')">🖼️ Ver factura</button>'
+        ? '<button type="button" class="btn btn-secondary" style="margin-top:6px;margin-bottom:0;" onclick="openSingleReceipt(' + tx.id + ')">🖼️ Ver documento</button>'
         : '<div class="muted" style="margin-top:4px;">Sin imagen guardada</div>';
 
       return [
@@ -835,7 +1000,7 @@
     if (!tx || !tx.photo) return;
     document.getElementById('viewContainer').innerHTML = [
       '<div class="card">',
-        '<h3>Factura: ' + escapeHtml(tx.merchant) + '</h3>',
+        '<h3>Documento: ' + escapeHtml(tx.merchant) + '</h3>',
         '<div class="muted" style="margin-bottom:8px;">' + tx.date + ' • $' + fmtMoney(tx.amount) + '</div>',
         '<img class="receipt-img" src="' + tx.photo + '" />',
         '<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="nav(\'range\')">Volver a consulta</button>',
