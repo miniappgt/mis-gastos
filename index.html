@@ -101,6 +101,13 @@
 
     .tile:active { transform: scale(0.97); }
 
+    .tile.wide {
+      grid-column: span 2;
+      max-width: 240px;
+      width: 100%;
+      justify-self: center;
+    }
+
     .tile-icon {
       padding: 18px 10px 14px;
       font-size: 2.1rem;
@@ -114,6 +121,10 @@
       font-size: 0.9rem;
       padding: 10px 8px;
       line-height: 1.2;
+    }
+
+    .tile.danger-tile .tile-label {
+      background: var(--danger);
     }
 
     .card {
@@ -144,6 +155,65 @@
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 10px;
+    }
+
+    .merchant-bar {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+      margin-bottom: 8px;
+    }
+
+    .merchant-bar input {
+      flex: 1;
+      margin-bottom: 0;
+    }
+
+    .btn-suggest {
+      background: var(--soft);
+      color: var(--primary-dark);
+      border: 1px solid #b9c9de;
+      border-radius: 10px;
+      padding: 0 12px;
+      font-weight: 800;
+      font-size: 0.84rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .suggestions-panel {
+      display: none;
+      background: #f8fbff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+
+    .suggestions-panel.open {
+      display: block;
+    }
+
+    .chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .chip-btn {
+      background: #fff;
+      border: 1px solid #b9c9de;
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .chip-btn:active {
+      background: var(--soft);
     }
 
     label {
@@ -183,6 +253,7 @@
 
     .btn-primary { background: var(--primary); color: #fff; }
     .btn-secondary { background: var(--soft); color: var(--primary-dark); border: 1px solid var(--border); }
+    .btn-danger { background: var(--danger); color: #fff; }
     .btn-ok { background: var(--ok); color: #fff; }
 
     .btn-home-bottom {
@@ -280,7 +351,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-  const STORAGE_KEY = 'mini_app_gastos_manual_v3';
+  const STORAGE_KEY = 'mini_app_gastos_manual_v4';
   const MAX_MONTHS = 6;
 
   let expenses = deduplicateAndPrune(loadExpenses());
@@ -351,7 +422,8 @@
       add: 'REGISTRAR FACTURA (MANUAL)',
       query: 'CONSULTAR FACTURA',
       range: 'CONSULTAR POR FECHAS Y PDF',
-      compare: 'MES ANTERIOR VS. MES ACTUAL'
+      compare: 'VERSUS POR FECHAS EDITABLES',
+      delete: 'ELIMINAR FACTURAS'
     };
     if (banner) banner.textContent = titles[view] || 'MIS GASTOS';
 
@@ -368,24 +440,40 @@
     return Number(n || 0).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
-  function getMonthKey(dateStr) {
-    return (dateStr || '').slice(0, 7);
-  }
-
-  function monthLabel(ym) {
-    if (!ym || !ym.includes('-')) return ym;
-    const parts = ym.split('-');
-    const names = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-    return (names[Number(parts[1]) - 1] || parts[1]) + ' ' + parts[0];
-  }
-
   function getFirstDayOfMonthStr() {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
   }
 
+  function getPrevMonthStartStr() {
+    const d = new Date();
+    d.setMonth(d.getMonth() - 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
+  }
+
+  function getPrevMonthEndStr() {
+    const d = new Date();
+    d.setDate(0);
+    return d.toISOString().slice(0, 10);
+  }
+
   function getTodayStr() {
     return new Date().toISOString().slice(0, 10);
+  }
+
+  function getTopMerchants(limit = 8) {
+    const counts = new Map();
+    for (const item of deduplicateAndPrune(expenses)) {
+      const name = (item.merchant || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const prev = counts.get(key) || { label: name, count: 0 };
+      prev.count += 1;
+      counts.set(key, prev);
+    }
+    return [...counts.values()]
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, limit);
   }
 
   function compressImage(file, maxWidth = 1100, quality = 0.8) {
@@ -418,6 +506,7 @@
     if (currentView === 'query') return renderQuery(container);
     if (currentView === 'range') return renderRange(container);
     if (currentView === 'compare') return renderCompare(container);
+    if (currentView === 'delete') return renderDelete(container);
   }
 
   function renderHome(el) {
@@ -426,7 +515,8 @@
         '<div class="tile" onclick="nav(\'add\')"><div class="tile-icon">✍️</div><div class="tile-label">Registrar Factura</div></div>',
         '<div class="tile" onclick="nav(\'query\')"><div class="tile-icon">🔍</div><div class="tile-label">Consultar Factura</div></div>',
         '<div class="tile" onclick="nav(\'range\')"><div class="tile-icon">📅</div><div class="tile-label">Fechas y PDF</div></div>',
-        '<div class="tile" onclick="nav(\'compare\')"><div class="tile-icon">⚖️</div><div class="tile-label">Mes vs. Mes</div></div>',
+        '<div class="tile" onclick="nav(\'compare\')"><div class="tile-icon">⚖️</div><div class="tile-label">Versus Fechas</div></div>',
+        '<div class="tile wide danger-tile" onclick="nav(\'delete\')"><div class="tile-icon">🗑️</div><div class="tile-label">Eliminar Facturas</div></div>',
       '</div>',
       '<div class="card" style="margin-top:12px;">',
         '<div class="muted">Facturas guardadas (últimos 6 meses): <strong>' + expenses.length + '</strong></div>',
@@ -565,11 +655,26 @@
   }
 
   function renderQuery(el) {
+    const topMerchants = getTopMerchants(8);
+    const chipsHtml = topMerchants.length
+      ? topMerchants.map(m =>
+          '<button type="button" class="chip-btn" onclick="selectSuggestedMerchant(\'' + escapeJsAttr(m.label) + '\')">' +
+          escapeHtml(m.label) + ' (' + m.count + ')</button>'
+        ).join('')
+      : '<div class="muted">Aún no hay establecimientos registrados.</div>';
+
     el.innerHTML = [
       '<div class="card">',
         '<h3>Consultar factura</h3>',
         '<label>ESTABLECIENTO</label>',
-        '<input type="text" id="qMerchant" placeholder="Ej. Farmacia, Supermercado..." />',
+        '<div class="merchant-bar">',
+          '<input type="text" id="qMerchant" placeholder="Escribe o elige sugerencia..." />',
+          '<button type="button" class="btn-suggest" onclick="toggleMerchantSuggestions()">📋 Sugerencias</button>',
+        '</div>',
+        '<div id="merchantSuggestionsPanel" class="suggestions-panel">',
+          '<div class="muted" style="font-weight:700;">Más usados según tu historial:</div>',
+          '<div class="chip-list">' + chipsHtml + '</div>',
+        '</div>',
 
         '<label>MONTO</label>',
         '<input type="number" step="0.01" id="qAmount" placeholder="Ej. 150.00 (opcional)" />',
@@ -582,6 +687,19 @@
       '</div>',
       '<div id="queryResults"></div>'
     ].join('');
+    runInvoiceSearch();
+  }
+
+  function toggleMerchantSuggestions() {
+    const panel = document.getElementById('merchantSuggestionsPanel');
+    if (panel) panel.classList.toggle('open');
+  }
+
+  function selectSuggestedMerchant(name) {
+    const inp = document.getElementById('qMerchant');
+    if (inp) inp.value = name;
+    const panel = document.getElementById('merchantSuggestionsPanel');
+    if (panel) panel.classList.remove('open');
     runInvoiceSearch();
   }
 
@@ -727,26 +845,117 @@
   }
 
   function renderCompare(el) {
-    const cleanList = deduplicateAndPrune(expenses);
-    const months = [...new Set(cleanList.map(x => getMonthKey(x.date)).filter(Boolean))].sort();
-    const currM = months[months.length - 1] || getTodayStr().slice(0, 7);
-    const prevM = months.length >= 2 ? months[months.length - 2] : 'Mes anterior';
+    el.innerHTML = [
+      '<div class="card">',
+        '<h3>Versus libre por fechas editables</h3>',
+        '<div class="muted" style="margin-bottom:8px;"><strong>Periodo A (Desde / Hasta)</strong></div>',
+        '<div class="row-2">',
+          '<div><label>DESDE A</label><input type="date" id="cStartA" value="' + getPrevMonthStartStr() + '" /></div>',
+          '<div><label>HASTA A</label><input type="date" id="cEndA" value="' + getPrevMonthEndStr() + '" /></div>',
+        '</div>',
+        '<div class="muted" style="margin-bottom:8px;"><strong>Periodo B (Desde / Hasta)</strong></div>',
+        '<div class="row-2">',
+          '<div><label>DESDE B</label><input type="date" id="cStartB" value="' + getFirstDayOfMonthStr() + '" /></div>',
+          '<div><label>HASTA B</label><input type="date" id="cEndB" value="' + getTodayStr() + '" /></div>',
+        '</div>',
+        '<button type="button" class="btn btn-primary" onclick="runCustomCompare()">Comparar rangos</button>',
+      '</div>',
+      '<div id="compareResult"></div>'
+    ].join('');
+    runCustomCompare();
+  }
 
-    const sumMonth = (m) => cleanList.filter(x => getMonthKey(x.date) === m).reduce((s, x) => s + Number(x.amount), 0);
-    const tPrev = prevM === 'Mes anterior' ? 0 : sumMonth(prevM);
-    const tCurr = sumMonth(currM);
-    const diff = tCurr - tPrev;
+  function runCustomCompare() {
+    const startA = document.getElementById('cStartA')?.value || '';
+    const endA = document.getElementById('cEndA')?.value || '';
+    const startB = document.getElementById('cStartB')?.value || '';
+    const endB = document.getElementById('cEndB')?.value || '';
+
+    const cleanList = deduplicateAndPrune(expenses);
+    const itemsA = cleanList.filter(x => (!startA || x.date >= startA) && (!endA || x.date <= endA));
+    const itemsB = cleanList.filter(x => (!startB || x.date >= startB) && (!endB || x.date <= endB));
+
+    const totalA = itemsA.reduce((s, x) => s + Number(x.amount), 0);
+    const totalB = itemsB.reduce((s, x) => s + Number(x.amount), 0);
+    const diff = totalB - totalA;
+
+    const box = document.getElementById('compareResult');
+    if (!box) return;
+
+    box.innerHTML = [
+      '<div class="card">',
+        '<div class="row-2">',
+          '<div class="tx-item">',
+            '<div class="muted">Periodo A (' + (startA || 'inicio') + ' a ' + (endA || 'fin') + ')</div>',
+            '<div style="font-size:1.2rem;font-weight:900;margin-top:4px;">$' + fmtMoney(totalA) + '</div>',
+            '<div class="muted">' + itemsA.length + ' factura(s)</div>',
+          '</div>',
+          '<div class="tx-item">',
+            '<div class="muted">Periodo B (' + (startB || 'inicio') + ' a ' + (endB || 'fin') + ')</div>',
+            '<div style="font-size:1.2rem;font-weight:900;margin-top:4px;">$' + fmtMoney(totalB) + '</div>',
+            '<div class="muted">' + itemsB.length + ' factura(s)</div>',
+          '</div>',
+        '</div>',
+        '<div class="muted" style="margin-top:4px;">Diferencia (B - A): <strong>' + (diff >= 0 ? '+' : '') + '$' + fmtMoney(diff) + '</strong></div>',
+      '</div>'
+    ].join('');
+  }
+
+  function renderDelete(el) {
+    const cleanList = deduplicateAndPrune(expenses).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const listHtml = cleanList.length
+      ? cleanList.map(tx => [
+          '<div class="tx-item">',
+            '<div class="tx-top"><span>' + escapeHtml(tx.merchant) + '</span><span>$' + fmtMoney(tx.amount) + '</span></div>',
+            '<div class="muted" style="margin-top:3px;">Fecha: ' + escapeHtml(tx.date) + (tx.invoiceNumber ? ' • No. Factura: ' + escapeHtml(tx.invoiceNumber) : '') + '</div>',
+            '<button type="button" class="btn btn-danger" style="margin-top:8px;margin-bottom:0;" onclick="deleteSingleInvoice(' + tx.id + ')">🗑️ Eliminar esta factura</button>',
+          '</div>'
+        ].join('')).join('')
+      : '<div class="muted">No hay facturas guardadas para eliminar.</div>';
 
     el.innerHTML = [
       '<div class="card">',
-        '<h3>' + monthLabel(prevM) + ' vs. ' + monthLabel(currM) + '</h3>',
+        '<h3>Eliminar facturas por rango de fechas</h3>',
         '<div class="row-2">',
-          '<div class="tx-item"><div class="muted">' + monthLabel(prevM) + '</div><div style="font-size:1.25rem;font-weight:900;">$' + fmtMoney(tPrev) + '</div></div>',
-          '<div class="tx-item"><div class="muted">' + monthLabel(currM) + '</div><div style="font-size:1.25rem;font-weight:900;">$' + fmtMoney(tCurr) + '</div></div>',
+          '<div><label>DESDE</label><input type="date" id="dStart" value="' + getFirstDayOfMonthStr() + '" /></div>',
+          '<div><label>HASTA</label><input type="date" id="dEnd" value="' + getTodayStr() + '" /></div>',
         '</div>',
-        '<div class="muted">Diferencia: <strong>' + (diff >= 0 ? '+' : '') + '$' + fmtMoney(diff) + '</strong></div>',
+        '<button type="button" class="btn btn-danger" onclick="deleteInvoicesInRange()">🗑️ Eliminar facturas de este rango</button>',
+      '</div>',
+      '<div class="card">',
+        '<h3>Eliminar factura individual (' + cleanList.length + ')</h3>',
+        listHtml,
       '</div>'
     ].join('');
+  }
+
+  function deleteSingleInvoice(id) {
+    const target = expenses.find(x => x.id === id);
+    if (!target) return;
+    if (!confirm('¿Eliminar la factura de "' + target.merchant + '" ($' + fmtMoney(target.amount) + ')?')) return;
+    expenses = expenses.filter(x => x.id !== id);
+    saveExpenses();
+    showToast('Factura eliminada');
+    renderDelete(document.getElementById('viewContainer'));
+  }
+
+  function deleteInvoicesInRange() {
+    const start = document.getElementById('dStart')?.value || '';
+    const end = document.getElementById('dEnd')?.value || '';
+    const toDelete = deduplicateAndPrune(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
+
+    if (!toDelete.length) {
+      showToast('No hay facturas en ese rango de fechas');
+      return;
+    }
+
+    if (!confirm('¿Eliminar ' + toDelete.length + ' factura(s) del rango ' + (start || 'inicio') + ' a ' + (end || 'fin') + '?')) return;
+
+    const removeIds = new Set(toDelete.map(x => String(x.id)));
+    expenses = expenses.filter(x => !removeIds.has(String(x.id)));
+    saveExpenses();
+    showToast('Se eliminaron ' + toDelete.length + ' factura(s)');
+    renderDelete(document.getElementById('viewContainer'));
   }
 
   function escapeHtml(str) {
@@ -755,6 +964,12 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function escapeJsAttr(str) {
+    return String(str || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'");
   }
 
   nav('home');
