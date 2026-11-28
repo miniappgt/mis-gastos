@@ -101,13 +101,6 @@
 
     .tile:active { transform: scale(0.97); }
 
-    .tile.wide {
-      grid-column: span 2;
-      max-width: 240px;
-      width: 100%;
-      justify-self: center;
-    }
-
     .tile-icon {
       padding: 18px 10px 14px;
       font-size: 2.1rem;
@@ -287,12 +280,13 @@
 <div class="toast" id="toast"></div>
 
 <script>
-  const STORAGE_KEY = 'mini_app_gastos_manual_v2';
+  const STORAGE_KEY = 'mini_app_gastos_manual_v3';
   const MAX_MONTHS = 6;
 
-  let expenses = pruneToSixMonths(loadExpenses());
+  let expenses = deduplicateAndPrune(loadExpenses());
   let currentView = 'home';
   window._pendingExpenseId = null;
+  window._isSaving = false;
 
   function getCutoffDateStr() {
     const d = new Date();
@@ -300,9 +294,19 @@
     return d.toISOString().slice(0, 10);
   }
 
-  function pruneToSixMonths(list) {
+  function deduplicateAndPrune(list) {
     const cutoff = getCutoffDateStr();
-    return (Array.isArray(list) ? list : []).filter(item => !item.date || item.date >= cutoff);
+    const seenIds = new Set();
+    const result = [];
+    for (const item of (Array.isArray(list) ? list : [])) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.date && item.date < cutoff) continue;
+      const key = item.id !== undefined && item.id !== null ? String(item.id) : JSON.stringify(item);
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      result.push(item);
+    }
+    return result;
   }
 
   function loadExpenses() {
@@ -319,7 +323,7 @@
   }
 
   function saveExpenses() {
-    expenses = pruneToSixMonths(expenses);
+    expenses = deduplicateAndPrune(expenses);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
   }
 
@@ -346,7 +350,8 @@
       home: 'MENÚ PRINCIPAL • ÚLTIMOS 6 MESES',
       add: 'REGISTRAR FACTURA (MANUAL)',
       query: 'CONSULTAR FACTURA',
-      history: 'HISTORIAL Y DESCARGA PDF'
+      range: 'CONSULTAR POR FECHAS Y PDF',
+      compare: 'MES ANTERIOR VS. MES ACTUAL'
     };
     if (banner) banner.textContent = titles[view] || 'MIS GASTOS';
 
@@ -361,6 +366,17 @@
 
   function fmtMoney(n) {
     return Number(n || 0).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function getMonthKey(dateStr) {
+    return (dateStr || '').slice(0, 7);
+  }
+
+  function monthLabel(ym) {
+    if (!ym || !ym.includes('-')) return ym;
+    const parts = ym.split('-');
+    const names = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+    return (names[Number(parts[1]) - 1] || parts[1]) + ' ' + parts[0];
   }
 
   function getFirstDayOfMonthStr() {
@@ -400,7 +416,8 @@
     if (currentView === 'home') return renderHome(container);
     if (currentView === 'add') return renderAdd(container);
     if (currentView === 'query') return renderQuery(container);
-    if (currentView === 'history') return renderHistory(container);
+    if (currentView === 'range') return renderRange(container);
+    if (currentView === 'compare') return renderCompare(container);
   }
 
   function renderHome(el) {
@@ -408,7 +425,8 @@
       '<div class="grid-menu">',
         '<div class="tile" onclick="nav(\'add\')"><div class="tile-icon">✍️</div><div class="tile-label">Registrar Factura</div></div>',
         '<div class="tile" onclick="nav(\'query\')"><div class="tile-icon">🔍</div><div class="tile-label">Consultar Factura</div></div>',
-        '<div class="tile wide" onclick="nav(\'history\')"><div class="tile-icon">📄</div><div class="tile-label">Historial / PDF</div></div>',
+        '<div class="tile" onclick="nav(\'range\')"><div class="tile-icon">📅</div><div class="tile-label">Fechas y PDF</div></div>',
+        '<div class="tile" onclick="nav(\'compare\')"><div class="tile-icon">⚖️</div><div class="tile-label">Mes vs. Mes</div></div>',
       '</div>',
       '<div class="card" style="margin-top:12px;">',
         '<div class="muted">Facturas guardadas (últimos 6 meses): <strong>' + expenses.length + '</strong></div>',
@@ -418,6 +436,7 @@
 
   function renderAdd(el) {
     const today = getTodayStr();
+    window._pendingExpenseId = null;
     el.innerHTML = [
       '<div class="card" id="addFormCard">',
         '<h3>Ingresar datos de factura</h3>',
@@ -436,51 +455,86 @@
         '<label>NOTA (OPCIONAL)</label>',
         '<textarea id="mNote" placeholder="Escribe una nota si deseas..."></textarea>',
 
-        '<button type="button" class="btn btn-ok" onclick="saveManualInvoice()">Guardar factura</button>',
+        '<button type="button" id="btnSaveInvoice" class="btn btn-ok" onclick="saveManualInvoice()">Guardar factura</button>',
         '<div id="askPhotoBox"></div>',
       '</div>'
     ].join('');
   }
 
+  function clearAddFormFields() {
+    const dEl = document.getElementById('mDate');
+    const aEl = document.getElementById('mAmount');
+    const iEl = document.getElementById('mInvoice');
+    const mEl = document.getElementById('mMerchant');
+    const nEl = document.getElementById('mNote');
+
+    if (dEl) dEl.value = getTodayStr();
+    if (aEl) aEl.value = '';
+    if (iEl) iEl.value = '';
+    if (mEl) mEl.value = '';
+    if (nEl) nEl.value = '';
+  }
+
+  function addAnotherInvoice() {
+    window._pendingExpenseId = null;
+    clearAddFormFields();
+    const box = document.getElementById('askPhotoBox');
+    if (box) box.innerHTML = '';
+    const mEl = document.getElementById('mMerchant');
+    if (mEl) mEl.focus();
+  }
+
   function saveManualInvoice() {
-    const date = document.getElementById('mDate').value;
-    const amount = parseFloat(document.getElementById('mAmount').value);
-    const invoiceNumber = (document.getElementById('mInvoice').value || '').trim();
-    const merchant = (document.getElementById('mMerchant').value || '').trim();
-    const note = (document.getElementById('mNote').value || '').trim();
+    if (window._isSaving) return;
+    window._isSaving = true;
 
-    if (!date || isNaN(amount) || amount <= 0 || !merchant) {
-      showToast('Completa FECHA, MONTO y ESTABLECIMIENTO');
-      return;
+    const btnSave = document.getElementById('btnSaveInvoice');
+    if (btnSave) btnSave.disabled = true;
+
+    try {
+      const date = document.getElementById('mDate')?.value || '';
+      const amount = parseFloat(document.getElementById('mAmount')?.value || '');
+      const invoiceNumber = (document.getElementById('mInvoice')?.value || '').trim();
+      const merchant = (document.getElementById('mMerchant')?.value || '').trim();
+      const note = (document.getElementById('mNote')?.value || '').trim();
+
+      if (!date || isNaN(amount) || amount <= 0 || !merchant) {
+        showToast('Completa FECHA, MONTO y ESTABLECIMIENTO');
+        return;
+      }
+
+      const newId = Date.now() + Math.floor(Math.random() * 1000);
+      window._pendingExpenseId = newId;
+
+      expenses.push({
+        id: newId,
+        date,
+        amount,
+        invoiceNumber,
+        merchant,
+        note,
+        photo: ''
+      });
+      saveExpenses();
+      clearAddFormFields();
+
+      document.getElementById('askPhotoBox').innerHTML = [
+        '<div class="photo-prompt">',
+          '<div style="font-weight:800;margin-bottom:8px;">Factura guardada. ¿Quieres tomarle foto a la factura?</div>',
+          '<div class="sub-actions">',
+            '<button type="button" class="btn btn-primary" onclick="triggerAttachPhoto()">Sí, tomar foto</button>',
+            '<button type="button" class="btn btn-ok" onclick="addAnotherInvoice()">➕ Agregar otra factura</button>',
+          '</div>',
+          '<input type="file" id="attachPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleAttachPhoto(event)" />',
+          '<div id="attachStatus" class="muted" style="margin-top:6px;"></div>',
+        '</div>'
+      ].join('');
+
+      showToast('Factura guardada y formulario limpio');
+    } finally {
+      window._isSaving = false;
+      if (btnSave) btnSave.disabled = false;
     }
-
-    const newId = Date.now();
-    window._pendingExpenseId = newId;
-
-    expenses.push({
-      id: newId,
-      date,
-      amount,
-      invoiceNumber,
-      merchant,
-      note,
-      photo: ''
-    });
-    saveExpenses();
-
-    document.getElementById('askPhotoBox').innerHTML = [
-      '<div class="photo-prompt">',
-        '<div style="font-weight:800;margin-bottom:8px;">Factura guardada. ¿Quieres tomarle foto a la factura?</div>',
-        '<div class="sub-actions">',
-          '<button type="button" class="btn btn-primary" onclick="triggerAttachPhoto()">Sí, tomar foto</button>',
-          '<button type="button" class="btn btn-secondary" onclick="goHome()">No, ir a inicio</button>',
-        '</div>',
-        '<input type="file" id="attachPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleAttachPhoto(event)" />',
-        '<div id="attachStatus" class="muted" style="margin-top:6px;"></div>',
-      '</div>'
-    ].join('');
-
-    showToast('Factura guardada');
   }
 
   function triggerAttachPhoto() {
@@ -544,7 +598,7 @@
     const qAmount = qAmountRaw !== '' ? parseFloat(qAmountRaw) : null;
     const qDate = (document.getElementById('qDate')?.value || '').trim();
 
-    const matches = expenses.filter(item => {
+    const matches = deduplicateAndPrune(expenses).filter(item => {
       if (qMerchant && !(item.merchant || '').toLowerCase().includes(qMerchant)) return false;
       if (qAmount !== null && !isNaN(qAmount) && Math.abs(Number(item.amount) - qAmount) > 0.009) return false;
       if (qDate && item.date !== qDate) return false;
@@ -576,29 +630,29 @@
     }).join('');
   }
 
-  function renderHistory(el) {
+  function renderRange(el) {
     el.innerHTML = [
       '<div class="card">',
-        '<h3>Historial y descarga de PDF</h3>',
+        '<h3>Consultar gastos por fechas específicas</h3>',
         '<div class="row-2">',
-          '<div><label>DESDE</label><input type="date" id="hStart" value="' + getFirstDayOfMonthStr() + '" /></div>',
-          '<div><label>HASTA</label><input type="date" id="hEnd" value="' + getTodayStr() + '" /></div>',
+          '<div><label>DESDE</label><input type="date" id="rStart" value="' + getFirstDayOfMonthStr() + '" /></div>',
+          '<div><label>HASTA</label><input type="date" id="rEnd" value="' + getTodayStr() + '" /></div>',
         '</div>',
-        '<button type="button" class="btn btn-primary" onclick="runHistoryFilter()">Ver historial del periodo</button>',
-        '<button type="button" class="btn btn-ok" onclick="downloadHistoryPDF()">📄 Descargar historial en PDF</button>',
+        '<button type="button" class="btn btn-primary" onclick="runRangeQuery()">Ver total del periodo</button>',
+        '<button type="button" class="btn btn-ok" onclick="downloadRangePDF()">📄 Descargar historial en PDF</button>',
       '</div>',
-      '<div id="historyList"></div>'
+      '<div id="rangeResult"></div>'
     ].join('');
-    runHistoryFilter();
+    runRangeQuery();
   }
 
-  function runHistoryFilter() {
-    const start = document.getElementById('hStart')?.value || '';
-    const end = document.getElementById('hEnd')?.value || '';
-    const items = expenses.filter(x => (!start || x.date >= start) && (!end || x.date <= end));
+  function runRangeQuery() {
+    const start = document.getElementById('rStart')?.value || '';
+    const end = document.getElementById('rEnd')?.value || '';
+    const items = deduplicateAndPrune(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
     const total = items.reduce((s, x) => s + Number(x.amount), 0);
 
-    const box = document.getElementById('historyList');
+    const box = document.getElementById('rangeResult');
     if (!box) return;
 
     const listHtml = items.length
@@ -613,7 +667,7 @@
 
     box.innerHTML = [
       '<div class="card">',
-        '<div class="muted">Total del historial (' + (start || 'inicio') + ' a ' + (end || 'fin') + ')</div>',
+        '<div class="muted">Total del periodo (' + (start || 'inicio') + ' a ' + (end || 'fin') + ')</div>',
         '<div class="big-total">$' + fmtMoney(total) + '</div>',
         '<div class="muted" style="margin-bottom:10px;">' + items.length + ' factura(s)</div>',
         listHtml,
@@ -621,10 +675,10 @@
     ].join('');
   }
 
-  function downloadHistoryPDF() {
-    const start = document.getElementById('hStart')?.value || '';
-    const end = document.getElementById('hEnd')?.value || '';
-    const items = expenses.filter(x => (!start || x.date >= start) && (!end || x.date <= end));
+  function downloadRangePDF() {
+    const start = document.getElementById('rStart')?.value || '';
+    const end = document.getElementById('rEnd')?.value || '';
+    const items = deduplicateAndPrune(expenses).filter(x => (!start || x.date >= start) && (!end || x.date <= end));
 
     if (!window.jspdf || !window.jspdf.jsPDF) {
       showToast('No cargó la librería PDF; revisa tu conexión');
@@ -670,6 +724,29 @@
 
     doc.save('historial-facturas-' + (start || 'inicio') + '-a-' + (end || 'fin') + '.pdf');
     showToast('PDF del historial descargado');
+  }
+
+  function renderCompare(el) {
+    const cleanList = deduplicateAndPrune(expenses);
+    const months = [...new Set(cleanList.map(x => getMonthKey(x.date)).filter(Boolean))].sort();
+    const currM = months[months.length - 1] || getTodayStr().slice(0, 7);
+    const prevM = months.length >= 2 ? months[months.length - 2] : 'Mes anterior';
+
+    const sumMonth = (m) => cleanList.filter(x => getMonthKey(x.date) === m).reduce((s, x) => s + Number(x.amount), 0);
+    const tPrev = prevM === 'Mes anterior' ? 0 : sumMonth(prevM);
+    const tCurr = sumMonth(currM);
+    const diff = tCurr - tPrev;
+
+    el.innerHTML = [
+      '<div class="card">',
+        '<h3>' + monthLabel(prevM) + ' vs. ' + monthLabel(currM) + '</h3>',
+        '<div class="row-2">',
+          '<div class="tx-item"><div class="muted">' + monthLabel(prevM) + '</div><div style="font-size:1.25rem;font-weight:900;">$' + fmtMoney(tPrev) + '</div></div>',
+          '<div class="tx-item"><div class="muted">' + monthLabel(currM) + '</div><div style="font-size:1.25rem;font-weight:900;">$' + fmtMoney(tCurr) + '</div></div>',
+        '</div>',
+        '<div class="muted">Diferencia: <strong>' + (diff >= 0 ? '+' : '') + '$' + fmtMoney(diff) + '</strong></div>',
+      '</div>'
+    ].join('');
   }
 
   function escapeHtml(str) {
