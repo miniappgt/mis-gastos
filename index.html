@@ -374,7 +374,7 @@
 <div class="toast" id="toast"></div>
 
 <script>
-  const STORAGE_KEY = 'mini_app_gastos_manual_v6';
+  const STORAGE_KEY = 'mini_app_gastos_manual_v7';
   const MAX_MONTHS = 6;
 
   let expenses = deduplicateAndPrune(loadExpenses());
@@ -582,47 +582,75 @@
         '<textarea id="mNote" placeholder="Escribe una nota si deseas..."></textarea>',
 
         '<div id="photoPromptBlock" class="photo-box">',
-          '<div style="font-weight:800;margin-bottom:8px;">¿Deseas tomar foto a la factura?</div>',
-          '<div class="sub-actions" style="margin-top:0;">',
-            '<button type="button" class="btn btn-primary" style="margin-bottom:0;" onclick="choosePhotoYes()">SÍ</button>',
-            '<button type="button" class="btn btn-secondary" style="margin-bottom:0;" onclick="choosePhotoNo()">NO</button>',
+          '<div id="takePhotoStep">',
+            '<div style="font-weight:800;margin-bottom:8px;">¿Deseas tomar foto a la factura?</div>',
+            '<button type="button" class="btn btn-primary" style="margin-bottom:0;" onclick="openCameraForInvoice()">📷 Tomar foto</button>',
           '</div>',
           '<input type="file" id="draftPhotoInput" accept="image/*" capture="environment" style="display:none;" onchange="handleDraftPhoto(event)" />',
-          '<div id="draftPhotoStatus" class="muted" style="margin-top:8px;"></div>',
+          '<div id="confirmPhotoStep" style="display:none;">',
+            '<div style="font-weight:800;margin-bottom:6px;">¿Está bien la foto?</div>',
+            '<img id="draftPhotoPreview" class="receipt-img" alt="Vista previa de factura" />',
+            '<div class="sub-actions">',
+              '<button type="button" class="btn btn-ok" style="margin-bottom:0;" onclick="confirmPhotoYes()">SÍ</button>',
+              '<button type="button" class="btn btn-danger" style="margin-bottom:0;" onclick="confirmPhotoNo()">NO</button>',
+            '</div>',
+          '</div>',
+          '<div id="draftPhotoAccepted" class="muted" style="display:none;font-weight:700;color:#1b5e20;">✓ Foto confirmada. Ya puedes pulsar GUARDAR FACTURA.</div>',
         '</div>',
 
-        '<button type="button" id="btnSaveOrNew" class="btn btn-ok" onclick="handleSaveOrNewButton()">Guardar factura</button>',
+        '<button type="button" id="btnSaveOrNew" class="btn btn-ok" onclick="handleSaveOrNewButton()">GUARDAR FACTURA</button>',
       '</div>'
     ].join('');
   }
 
-  function choosePhotoYes() {
+  function openCameraForInvoice() {
     const inp = document.getElementById('draftPhotoInput');
-    if (inp) inp.click();
-  }
-
-  function choosePhotoNo() {
-    window._draftPhoto = '';
-    const inp = document.getElementById('draftPhotoInput');
-    if (inp) inp.value = '';
-    const st = document.getElementById('draftPhotoStatus');
-    if (st) st.textContent = 'Sin foto seleccionada.';
+    if (inp) {
+      inp.value = '';
+      inp.click();
+    }
   }
 
   async function handleDraftPhoto(e) {
     const file = e.target.files[0];
     if (!file) return;
-    const st = document.getElementById('draftPhotoStatus');
-    if (st) st.textContent = 'Preparando foto de la factura...';
     try {
       window._draftPhoto = await compressImage(file);
-      if (st) {
-        st.innerHTML = 'Foto lista para asociar al guardar.<br><img class="receipt-img" src="' + window._draftPhoto + '" />';
-      }
-      showToast('Foto lista');
+      const takeStep = document.getElementById('takePhotoStep');
+      const confirmStep = document.getElementById('confirmPhotoStep');
+      const acceptedBox = document.getElementById('draftPhotoAccepted');
+      const preview = document.getElementById('draftPhotoPreview');
+
+      if (takeStep) takeStep.style.display = 'none';
+      if (acceptedBox) acceptedBox.style.display = 'none';
+      if (preview) preview.src = window._draftPhoto;
+      if (confirmStep) confirmStep.style.display = 'block';
     } catch {
-      if (st) st.textContent = 'No se pudo cargar la foto.';
+      showToast('No se pudo cargar la foto');
     }
+  }
+
+  function confirmPhotoYes() {
+    const confirmStep = document.getElementById('confirmPhotoStep');
+    const takeStep = document.getElementById('takePhotoStep');
+    const acceptedBox = document.getElementById('draftPhotoAccepted');
+
+    if (confirmStep) confirmStep.style.display = 'none';
+    if (takeStep) takeStep.style.display = 'none';
+    if (acceptedBox) acceptedBox.style.display = 'block';
+  }
+
+  function confirmPhotoNo() {
+    window._draftPhoto = '';
+    const confirmStep = document.getElementById('confirmPhotoStep');
+    const takeStep = document.getElementById('takePhotoStep');
+    const acceptedBox = document.getElementById('draftPhotoAccepted');
+
+    if (confirmStep) confirmStep.style.display = 'none';
+    if (acceptedBox) acceptedBox.style.display = 'none';
+    if (takeStep) takeStep.style.display = 'block';
+
+    openCameraForInvoice();
   }
 
   function clearAddFormFields() {
@@ -650,14 +678,17 @@
     clearAddFormFields();
 
     const photoBlock = document.getElementById('photoPromptBlock');
-    if (photoBlock) {
-      photoBlock.style.display = 'block';
-      const st = document.getElementById('draftPhotoStatus');
-      if (st) st.innerHTML = '';
-    }
+    const takeStep = document.getElementById('takePhotoStep');
+    const confirmStep = document.getElementById('confirmPhotoStep');
+    const acceptedBox = document.getElementById('draftPhotoAccepted');
+
+    if (photoBlock) photoBlock.style.display = 'block';
+    if (takeStep) takeStep.style.display = 'block';
+    if (confirmStep) confirmStep.style.display = 'none';
+    if (acceptedBox) acceptedBox.style.display = 'none';
 
     const btn = document.getElementById('btnSaveOrNew');
-    if (btn) btn.textContent = 'Guardar factura';
+    if (btn) btn.textContent = 'GUARDAR FACTURA';
 
     const mEl = document.getElementById('mMerchant');
     if (mEl) mEl.focus();
@@ -711,7 +742,7 @@
       const photoBlock = document.getElementById('photoPromptBlock');
       if (photoBlock) photoBlock.style.display = 'none';
 
-      if (btn) btn.textContent = 'NUEVA FACTURA';
+      if (btn) btn.textContent = 'ingrear nueva factura';
       showToast('Factura guardada');
     } finally {
       window._isSaving = false;
