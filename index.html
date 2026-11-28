@@ -269,19 +269,26 @@
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-ok { background: var(--ok); color: #fff; }
 
+    /* Botón INICIO grande, grueso y muy visible al fondo de cada pantalla */
     .btn-home-bottom {
       width: 100%;
-      padding: 15px 16px;
-      border: 2px solid var(--primary-dark);
-      border-radius: 14px;
-      background: var(--bg);
-      color: #fff;
-      font-size: 1.05rem;
+      min-height: 60px;
+      padding: 16px 18px;
+      border: 3px solid #0b1630;
+      border-radius: 16px;
+      background: var(--accent);
+      color: #0b1630;
+      font-size: 1.18rem;
       font-weight: 900;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.6px;
       cursor: pointer;
-      margin-top: 10px;
-      box-shadow: 0 4px 12px rgba(11, 22, 48, 0.16);
+      margin-top: 14px;
+      margin-bottom: 6px;
+      box-shadow: 0 5px 14px rgba(11, 22, 48, 0.22);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
     }
 
     .btn-home-bottom:active { transform: scale(0.98); }
@@ -381,8 +388,6 @@
 <script>
   const STORAGE_KEY = 'mini_app_gastos_v2_6m';
   const MAX_MONTHS = 6;
-
-  // Inicia limpio desde cero para empezar con tus datos reales
   const seedData = [];
 
   let expenses = pruneToSixMonths(loadExpenses());
@@ -400,142 +405,4 @@
     return (Array.isArray(list) ? list : []).filter(item => !item.date || item.date >= cutoff);
   }
 
-  function loadExpenses() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(seedData));
-        return [...seedData];
-      }
-      return JSON.parse(raw);
-    } catch (e) {
-      return [...seedData];
-    }
-  }
-
-  function saveExpenses() {
-    expenses = pruneToSixMonths(expenses);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
-  }
-
-  function showToast(msg) {
-    const t = document.getElementById('toast');
-    t.textContent = msg;
-    t.style.display = 'block';
-    clearTimeout(window._toastTimer);
-    window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2600);
-  }
-
-  function toggleDrawer(open) {
-    document.getElementById('drawerBackdrop').classList.toggle('open', open);
-  }
-
-  function closeIfBackdrop(e) {
-    if (e.target.id === 'drawerBackdrop') toggleDrawer(false);
-  }
-
-  function goHome() {
-    window._tempPhoto = '';
-    nav('home');
-  }
-
-  function nav(view) {
-    toggleDrawer(false);
-    currentView = view;
-    const banner = document.getElementById('subBanner');
-    const bottomSlot = document.getElementById('bottomHomeSlot');
-
-    const titles = {
-      home: 'MENÚ PRINCIPAL • ÚLTIMOS 6 MESES',
-      add: 'REGISTRAR GASTO / LECTURA DE FOTO',
-      range: 'CONSULTA POR FECHAS Y PDF',
-      compare: 'MES PASADO VS. MES ACTUAL',
-      report: 'INFORME Y DESCARGA PDF',
-      extremes: 'FACTURA MAYOR Y MENOR DEL MES',
-      methods: 'TARJETA DE CRÉDITO VS. EFECTIVO',
-      cleanup: 'LIMPIAR MES Y LIBERAR ESPACIO'
-    };
-    banner.textContent = titles[view] || 'MIS GASTOS';
-
-    bottomSlot.innerHTML = view === 'home'
-      ? ''
-      : `<button class="btn-home-bottom" onclick="goHome()">🏠 INICIO</button>`;
-
-    render();
-  }
-
-  function fmtMoney(n) {
-    return Number(n || 0).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-
-  function getMonthKey(dateStr) {
-    return (dateStr || '').slice(0, 7);
-  }
-
-  function monthLabel(ym) {
-    if (!ym || !ym.includes('-')) return ym;
-    const [y, m] = ym.split('-');
-    const names = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-    return `${names[Number(m) - 1] || m} ${y}`;
-  }
-
-  function compressImage(file, maxWidth = 1000, quality = 0.75) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const scale = Math.min(1, maxWidth / img.width);
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', quality));
-        };
-        img.onerror = reject;
-        img.src = reader.result;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
-  function parseReceiptText(rawText) {
-    const text = String(rawText || '');
-    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-
-    // 1. NIT (opcional: puede no existir o ser C/F)
-    let nit = '';
-    const nitMatch = text.match(/\bNIT\s*[:#-]?\s*([0-9]{4,12}-?[0-9Kk]?|C\/?F)\b/i);
-    if (nitMatch) {
-      nit = nitMatch[1].toUpperCase();
-    }
-
-    // 2. Fecha (YYYY-MM-DD o DD/MM/YYYY o DD-MM-YYYY)
-    let dateVal = '';
-    const isoMatch = text.match(/\b(20\d{2})[-/](0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])\b/);
-    const dmyMatch = text.match(/\b(0[1-9]|[12]\d|3[01])[/-](0[1-9]|1[0-2])[/-](20\d{2})\b/);
-    if (isoMatch) {
-      dateVal = `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
-    } else if (dmyMatch) {
-      dateVal = `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
-    }
-
-    // 3. Monto (prioriza líneas con TOTAL, luego números decimales mayores)
-    let amountVal = '';
-    const totalLine = lines.find(l => /\btotal\b/i.test(l));
-    const numRegex = /\b\d{1,6}(?:,\d{3})*\.\d{2}\b/g;
-
-    if (totalLine) {
-      const m = totalLine.match(numRegex);
-      if (m && m.length) {
-        amountVal = parseFloat(m[m.length - 1].replace(/,/g, '')).toFixed(2);
-      }
-    }
-    if (!amountVal) {
-      const allNums = (text.match(numRegex) || [])
-        .map(n => parseFloat(n.replace(/,/g, '')))
-        .filter(n => !isNaN(n) && n > 0 && n < 1000000);
-      if (allNums.length) {
-        amount
+  function loadExpenses()
