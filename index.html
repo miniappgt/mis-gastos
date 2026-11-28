@@ -87,14 +87,14 @@
     }
 
     .content {
-      padding: 14px;
+      padding: 14px 14px 20px;
       flex: 1;
       display: flex;
       flex-direction: column;
     }
 
     .view-body {
-      flex: 1;
+      flex: 0 0 auto;
     }
 
     .grid-menu {
@@ -198,7 +198,7 @@
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 14px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       box-shadow: 0 2px 6px rgba(16,32,58,0.05);
     }
 
@@ -269,20 +269,21 @@
     .btn-danger { background: var(--danger); color: #fff; }
     .btn-ok { background: var(--ok); color: #fff; }
 
+    /* Botón INICIO grande y colocado más arriba en el flujo normal */
     .btn-home-bottom {
       width: 100%;
-      min-height: 60px;
-      padding: 16px 18px;
+      min-height: 58px;
+      padding: 15px 18px;
       border: 3px solid #0b1630;
       border-radius: 16px;
       background: var(--accent);
       color: #0b1630;
-      font-size: 1.18rem;
+      font-size: 1.15rem;
       font-weight: 900;
-      letter-spacing: 0.6px;
+      letter-spacing: 0.5px;
       cursor: pointer;
-      margin-top: 14px;
-      margin-bottom: 6px;
+      margin-top: 6px;
+      margin-bottom: 18px;
       box-shadow: 0 5px 14px rgba(11, 22, 48, 0.22);
       display: flex;
       align-items: center;
@@ -629,9 +630,9 @@
         '<div class="tile" onclick="nav(\'report\')"><div class="tile-icon">📑</div><div class="tile-label">Informe</div></div>',
         '<div class="tile wide" onclick="nav(\'extremes\')"><div class="tile-icon">🔎</div><div class="tile-label">Mayor / Menor</div></div>',
       '</div>',
-      '<div class="card" style="margin-top:14px;">',
+      '<div class="card" style="margin-top:12px;">',
         '<div class="muted">Registros (últimos 6 meses): <strong>' + expenses.length + '</strong> • Espacio usado: <strong>' + kb + ' KB</strong></div>',
-        '<div class="muted" style="margin-top:4px;">Al entrar a cualquier apartado verás el botón grande <strong>🏠 IR A INICIO</strong> abajo.</div>',
+        '<div class="muted" style="margin-top:4px;">Al entrar a cualquier apartado verás el botón grande <strong>🏠 IR A INICIO</strong> más arriba.</div>',
       '</div>'
     ].join('');
   }
@@ -771,7 +772,7 @@
     const totalTC = items.filter(x => x.method === 'tarjeta').reduce((s, x) => s + Number(x.amount), 0);
     const totalEF = items.filter(x => x.method === 'efectivo').reduce((s, x) => s + Number(x.amount), 0);
 
-    doc.text('Total general: $' + fmtMoney(total) + ' | Tarjeta: $' + fmtMoney(totalTC) + ' | Efectivo: $' + fmtMoney(totalEF), 40, y);
+    doc.text('Total general: $' + fmtMoney(total) + ' | Tarjeta: $' + fmtMoney(totalTC) + ' \vert{} Efectivo:$' + fmtMoney(totalEF), 40, y);
     y += 24;
 
     if (!items.length) {
@@ -801,244 +802,4 @@
     const label = method === 'tarjeta' ? 'Tarjeta de crédito' : 'Efectivo';
     document.getElementById('subDetail').innerHTML = [
       '<div class="card">',
-        '<h3>Detalle: ' + label + '</h3>',
-        '<div class="muted" style="margin-bottom:10px;">Subtotal: <strong>$' + fmtMoney(subtotal) + '</strong> • ' + list.length + ' gasto(s)</div>',
-        list.length ? renderTxList(list) : '<div class="muted">No hay gastos con este método en las fechas elegidas.</div>',
-      '</div>'
-    ].join('');
-  }
-
-  function renderTxList(list) {
-    return list.map(tx => {
-      const badge = tx.method === 'tarjeta'
-        ? '<span class="badge badge-tc">TARJETA</span>'
-        : '<span class="badge badge-ef">EFECTIVO</span>';
-      const photoBtn = tx.photo
-        ? '<button type="button" class="btn btn-secondary" style="margin-top:6px;margin-bottom:0;" onclick="openSingleReceipt(' + tx.id + ')">🖼️ Ver factura</button>'
-        : '<div class="muted" style="margin-top:4px;">Sin imagen guardada</div>';
-
-      return [
-        '<div class="tx-item">',
-          '<div class="tx-top"><span>' + escapeHtml(tx.merchant) + '</span><span>$' + fmtMoney(tx.amount) + '</span></div>',
-          '<div class="muted" style="margin-top:3px;">' + tx.date + ' • ' + escapeHtml(tx.category) + ' ' + badge + '</div>',
-          tx.nit ? '<div class="muted" style="margin-top:2px;">NIT: ' + escapeHtml(tx.nit) + '</div>' : '',
-          tx.note ? '<div class="muted" style="margin-top:2px;">' + escapeHtml(tx.note) + '</div>' : '',
-          photoBtn,
-        '</div>'
-      ].join('');
-    }).join('');
-  }
-
-  function openSingleReceipt(id) {
-    const tx = expenses.find(x => x.id === id);
-    if (!tx || !tx.photo) return;
-    document.getElementById('viewContainer').innerHTML = [
-      '<div class="card">',
-        '<h3>Factura: ' + escapeHtml(tx.merchant) + '</h3>',
-        '<div class="muted" style="margin-bottom:8px;">' + tx.date + ' • $' + fmtMoney(tx.amount) + '</div>',
-        '<img class="receipt-img" src="' + tx.photo + '" />',
-        '<button type="button" class="btn btn-primary" style="margin-top:12px;" onclick="nav(\'range\')">Volver a consulta</button>',
-      '</div>'
-    ].join('');
-  }
-
-  function renderExtremes(el) {
-    const months = [...new Set(expenses.map(x => getMonthKey(x.date)).filter(Boolean))].sort().reverse();
-    const defaultM = months[0] || getTodayStr().slice(0, 7);
-    const opts = (months.length ? months : [defaultM]).map(m =>
-      '<option value="' + m + '"' + (m === defaultM ? ' selected' : '') + '>' + monthLabel(m) + '</option>'
-    ).join('');
-
-    el.innerHTML = [
-      '<div class="card">',
-        '<h3>Factura más alta y más baja del mes</h3>',
-        '<label>Elige el mes</label>',
-        '<select id="extMonth" onchange="renderExtremesBody()">' + opts + '</select>',
-        '<div class="sub-actions">',
-          '<button type="button" class="btn btn-primary" onclick="showExtreme(\'max\')">⬆️ Monto más alto</button>',
-          '<button type="button" class="btn btn-secondary" onclick="showExtreme(\'min\')">⬇️ Monto más bajo</button>',
-        '</div>',
-      '</div>',
-      '<div id="extremeBox"></div>'
-    ].join('');
-    renderExtremesBody();
-  }
-
-  function renderExtremesBody() {
-    document.getElementById('extremeBox').innerHTML = '<div class="card"><div class="muted">Elige "Monto más alto" o "Monto más bajo" para consultar.</div></div>';
-  }
-
-  function showExtreme(type) {
-    const ym = document.getElementById('extMonth').value;
-    const list = expenses.filter(x => getMonthKey(x.date) === ym);
-    const box = document.getElementById('extremeBox');
-    if (!list.length) {
-      box.innerHTML = '<div class="card"><div class="muted">Sin registros en ' + monthLabel(ym) + '.</div></div>';
-      return;
-    }
-    const sorted = [...list].sort((a, b) => type === 'max' ? b.amount - a.amount : a.amount - b.amount);
-    const item = sorted[0];
-    const title = type === 'max' ? 'Monto más alto del mes' : 'Monto más bajo del mes';
-
-    box.innerHTML = [
-      '<div class="card">',
-        '<h3>' + title + ' (' + monthLabel(ym) + ')</h3>',
-        '<div class="big-total">$' + fmtMoney(item.amount) + '</div>',
-        '<div class="muted" style="margin-bottom:10px;">Elige cómo quieres verlo:</div>',
-        '<div class="sub-actions">',
-          '<button type="button" class="btn btn-primary" onclick="renderExtremeDetail(' + item.id + ', \'data\')">📋 Ver datos</button>',
-          '<button type="button" class="btn btn-secondary" onclick="renderExtremeDetail(' + item.id + ', \'photo\')">🖼️ Ver factura</button>',
-        '</div>',
-        '<div id="extremeModeContent" style="margin-top:10px;"></div>',
-      '</div>'
-    ].join('');
-  }
-
-  function renderExtremeDetail(id, mode) {
-    const item = expenses.find(x => x.id === id);
-    if (!item) return;
-    const target = document.getElementById('extremeModeContent');
-    if (mode === 'data') {
-      target.innerHTML = [
-        '<div class="tx-item">',
-          '<div><strong>Comercio:</strong> ' + escapeHtml(item.merchant) + '</div>',
-          '<div><strong>Monto:</strong> $' + fmtMoney(item.amount) + '</div>',
-          '<div><strong>Fecha:</strong> ' + item.date + '</div>',
-          '<div><strong>Método:</strong> ' + (item.method === 'tarjeta' ? 'Tarjeta de crédito' : 'Efectivo') + '</div>',
-          '<div><strong>Categoría:</strong> ' + escapeHtml(item.category) + '</div>',
-          item.nit ? '<div><strong>NIT:</strong> ' + escapeHtml(item.nit) + '</div>' : '',
-          item.note ? '<div><strong>Nota:</strong> ' + escapeHtml(item.note) + '</div>' : '',
-        '</div>'
-      ].join('');
-    } else {
-      target.innerHTML = item.photo
-        ? '<img class="receipt-img" src="' + item.photo + '" />'
-        : '<div class="muted">No hay foto guardada para esta factura.</div>';
-    }
-  }
-
-  function renderCompare(el) {
-    const months = [...new Set(expenses.map(x => getMonthKey(x.date)).filter(Boolean))].sort();
-    const currM = months[months.length - 1] || getTodayStr().slice(0, 7);
-    const prevM = months.length >= 2 ? months[months.length - 2] : 'Mes anterior';
-
-    const sumMonth = (m) => expenses.filter(x => getMonthKey(x.date) === m).reduce((s, x) => s + Number(x.amount), 0);
-    const tPrev = prevM === 'Mes anterior' ? 0 : sumMonth(prevM);
-    const tCurr = sumMonth(currM);
-    const diff = tCurr - tPrev;
-
-    el.innerHTML = [
-      '<div class="card">',
-        '<h3>' + monthLabel(prevM) + ' vs. ' + monthLabel(currM) + '</h3>',
-        '<div class="row-2">',
-          '<div class="tx-item"><div class="muted">' + monthLabel(prevM) + '</div><div style="font-size:1.25rem;font-weight:900;">$' + fmtMoney(tPrev) + '</div></div>',
-          '<div class="tx-item"><div class="muted">' + monthLabel(currM) + '</div><div style="font-size:1.25rem;font-weight:900;">$' + fmtMoney(tCurr) + '</div></div>',
-        '</div>',
-        '<div class="muted">Diferencia: <strong>' + (diff >= 0 ? '+' : '') + '$' + fmtMoney(diff) + '</strong></div>',
-      '</div>'
-    ].join('');
-  }
-
-  function renderMethods(el) {
-    const tc = expenses.filter(x => x.method === 'tarjeta').reduce((s, x) => s + Number(x.amount), 0);
-    const ef = expenses.filter(x => x.method === 'efectivo').reduce((s, x) => s + Number(x.amount), 0);
-    el.innerHTML = [
-      '<div class="card">',
-        '<h3>Acumulado (últimos 6 meses)</h3>',
-        '<div class="row-2">',
-          '<div class="tx-item"><div class="muted">💳 Tarjeta de crédito</div><div style="font-size:1.2rem;font-weight:900;">$' + fmtMoney(tc) + '</div></div>',
-          '<div class="tx-item"><div class="muted">💵 Efectivo</div><div style="font-size:1.2rem;font-weight:900;">$' + fmtMoney(ef) + '</div></div>',
-        '</div>',
-      '</div>'
-    ].join('');
-  }
-
-  function renderReport(el) {
-    const total = expenses.reduce((s, x) => s + Number(x.amount), 0);
-    const byCat = {};
-    expenses.forEach(x => {
-      byCat[x.category] = (byCat[x.category] || 0) + Number(x.amount);
-    });
-
-    const catRows = Object.entries(byCat).map(entry =>
-      '<div class="tx-item" style="display:flex;justify-content:space-between;"><span>' + escapeHtml(entry[0]) + '</span><strong>$' + fmtMoney(entry[1]) + '</strong></div>'
-    ).join('');
-
-    el.innerHTML = [
-      '<div class="card">',
-        '<h3>Informe y exportación PDF</h3>',
-        '<div class="big-total">$' + fmtMoney(total) + '</div>',
-        '<div class="muted" style="margin-bottom:10px;">Total de gastos (últimos 6 meses: ' + expenses.length + ')</div>',
-        '<div class="row-2">',
-          '<div><label>Desde</label><input type="date" id="repStart" value="' + getFirstDayOfMonthStr() + '" /></div>',
-          '<div><label>Hasta</label><input type="date" id="repEnd" value="' + getTodayStr() + '" /></div>',
-        '</div>',
-        '<button type="button" class="btn btn-primary" onclick="downloadRangePDF(\'repStart\', \'repEnd\')">📄 Descargar PDF del rango</button>',
-        catRows || '<div class="muted">Sin datos registrados todavía.</div>',
-      '</div>'
-    ].join('');
-  }
-
-  function renderCleanup(el) {
-    const months = [...new Set(expenses.map(x => getMonthKey(x.date)).filter(Boolean))].sort();
-    const opts = months.map(m => '<option value="' + m + '">' + monthLabel(m) + '</option>').join('');
-    el.innerHTML = [
-      '<div class="card">',
-        '<h3>Borrar datos de un mes específico</h3>',
-        '<div class="muted" style="margin-bottom:10px;">La app guarda hasta 6 meses; aquí también puedes borrar un mes o solo sus fotos para liberar espacio.</div>',
-        '<label>Mes a limpiar</label>',
-        '<select id="cleanMonth">' + opts + '</select>',
-        '<label>¿Qué deseas borrar de ese mes?</label>',
-        '<select id="cleanMode"><option value="photos_only">Solo fotos de facturas (conservar texto y montos)</option><option value="all_month">Todo el mes (registros y fotos)</option></select>',
-        '<button type="button" class="btn btn-danger" onclick="confirmCleanup()">Borrar y liberar espacio</button>',
-      '</div>'
-    ].join('');
-  }
-
-  function confirmCleanup() {
-    const sel = document.getElementById('cleanMonth');
-    if (!sel || !sel.value) {
-      showToast('No hay meses para limpiar');
-      return;
-    }
-    const ym = sel.value;
-    const mode = document.getElementById('cleanMode').value;
-    const msg = mode === 'photos_only'
-      ? '¿Borrar solo las fotos de ' + monthLabel(ym) + '?'
-      : '¿Borrar TODOS los gastos y fotos de ' + monthLabel(ym) + '?';
-
-    if (!confirm(msg)) return;
-
-    if (mode === 'photos_only') {
-      expenses = expenses.map(x => getMonthKey(x.date) === ym ? { ...x, photo: '' } : x);
-    } else {
-      expenses = expenses.filter(x => getMonthKey(x.date) !== ym);
-    }
-    saveExpenses();
-    showToast('Espacio actualizado');
-    renderCleanup(document.getElementById('viewContainer'));
-  }
-
-  function exportData() {
-    const blob = new Blob([JSON.stringify(expenses, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'respaldo-gastos-' + getTodayStr() + '.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast('Respaldo descargado');
-  }
-
-  function escapeHtml(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  nav('home');
-</script>
-</body>
-</html>
+        '<h3>Detalle:
