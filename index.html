@@ -1007,7 +1007,10 @@
       'Historial de Facturas — Mis Gastos',
       'Periodo: ' + (start || 'Inicio') + ' al ' + (end || 'Fin') + ' | Pago: ' + payLabel,
       'Total: $' + fmtMoney(total) + ' (' + items.length + ' factura(s))',
-      ...items.map((tx, i) => (i + 1) + '. ' + tx.date + ' - ' + tx.merchant + ': $' + fmtMoney(tx.amount) + (tx.invoiceNumber ? ' (Fact. ' + tx.invoiceNumber + ')' : ''))
+      ...items.map((tx, i) => {
+        const pagoTxt = tx.method === 'tarjeta' ? 'Tarjeta' : 'Efectivo';
+        return (i + 1) + '. ' + tx.date + ' | $' + fmtMoney(tx.amount) + ' | ' + tx.merchant + ' | ' + pagoTxt;
+      })
     ];
 
     return {
@@ -1022,36 +1025,154 @@
     };
   }
 
+  // Dibuja la tabla estilo Excel con bordes en cada celda, cabecera repetible y fila de total
   function buildHistoryPdfObject(payload) {
     const jsPDF = window.jspdf.jsPDF;
     const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-    let y = 44;
-    doc.setFontSize(16);
-    doc.text('Historial de Facturas — Mis Gastos', 40, y);
-    y += 22;
-    doc.setFontSize(11);
-    doc.text('Periodo: ' + (payload.start || 'Inicio') + ' al ' + (payload.end || 'Fin') + ' | Pago: ' + payload.payLabel, 40, y);
+
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const marginX = 36;
+    const bottomMargin = 42;
+    let y = 40;
+
+    // Título y resumen superior
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(15);
+    doc.setTextColor(11, 22, 48);
+    doc.text('Historial de Facturas — Mis Gastos', marginX, y);
     y += 18;
-    doc.text('Total del periodo: $' + fmtMoney(payload.total) + ' (' + payload.items.length + ' factura(s))', 40, y);
-    y += 24;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(65, 78, 98);
+    doc.text('Periodo: ' + (payload.start || 'Inicio') + ' al ' + (payload.end || 'Fin') + '   |   Filtro: ' + payload.payLabel, marginX, y);
+    y += 14;
+    doc.text('Registros: ' + payload.items.length + ' factura(s)   |   Total: $' + fmtMoney(payload.total), marginX, y);
+    y += 16;
+
+    // Definición de columnas (suma total = 523 pt, cabe en A4 con margen de 36 pt por lado)
+    const cols = [
+      { key: 'no', label: 'No.', width: 34, align: 'center' },
+      { key: 'fecha', label: 'Fecha', width: 78, align: 'center' },
+      { key: 'monto', label: 'Monto', width: 82, align: 'right' },
+      { key: 'establecimiento', label: 'Establecimiento', width: 187, align: 'left' },
+      { key: 'formaPago', label: 'Forma de pago', width: 92, align: 'center' }
+    ];
+    const tableWidth = cols.reduce((acc, c) => acc + c.width, 0);
+    const headerHeight = 24;
+    const rowHeight = 22;
+    const gridBorderColor = [150, 165, 185];
+
+    function drawCellText(text, x, cellY, width, height, align) {
+      const padX = 6;
+      const textY = cellY + height / 2 + 3.5;
+      if (align === 'right') {
+        doc.text(String(text), x + width - padX, textY, { align: 'right', maxWidth: width - padX * 2 });
+      } else if (align === 'center') {
+        doc.text(String(text), x + width / 2, textY, { align: 'center', maxWidth: width - padX * 2 });
+      } else {
+        doc.text(String(text), x + padX, textY, { align: 'left', maxWidth: width - padX * 2 });
+      }
+    }
+
+    function drawTableHeader() {
+      let curX = marginX;
+      doc.setLineWidth(0.8);
+      doc.setDrawColor(...gridBorderColor);
+
+      cols.forEach(col => {
+        doc.setFillColor(21, 101, 192);
+        doc.rect(curX, y, col.width, headerHeight, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(255, 255, 255);
+        drawCellText(col.label, curX, y, col.width, headerHeight, col.align);
+        curX += col.width;
+      });
+      y += headerHeight;
+    }
+
+    if (!payload.items.length) {
+      drawTableHeader();
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(...gridBorderColor);
+      doc.rect(marginX, y, tableWidth, rowHeight, 'FD');
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(9);
+      doc.setTextColor(92, 107, 130);
+      drawCellText('No hay facturas registradas en este rango de fechas.', marginX, y, tableWidth, rowHeight, 'center');
+      return doc;
+    }
+
+    drawTableHeader();
 
     payload.items.forEach((tx, idx) => {
-      if (y > 760) {
+      if (y + rowHeight > pageHeight - bottomMargin) {
         doc.addPage();
-        y = 44;
+        y = 40;
+        drawTableHeader();
       }
-      doc.setFontSize(10.5);
-      doc.text((idx + 1) + '. ' + tx.date + ' - ' + tx.merchant + ' ($' + fmtMoney(tx.amount) + ')', 40, y);
-      y += 14;
-      doc.setFontSize(9.5);
-      const detail = [
-        'Pago: ' + (tx.method === 'tarjeta' ? 'Tarjeta' : 'Efectivo'),
-        tx.invoiceNumber ? 'No. Factura: ' + tx.invoiceNumber : '',
-        tx.note ? 'Nota: ' + tx.note : ''
-      ].filter(Boolean).join(' | ');
-      doc.text('   ' + detail, 40, y);
-      y += 18;
+
+      const formaPago = tx.method === 'tarjeta' ? 'Tarjeta' : 'Efectivo';
+      const rowValues = {
+        no: String(idx + 1),
+        fecha: String(tx.date || ''),
+        monto: '$' + fmtMoney(tx.amount),
+        establecimiento: String(tx.merchant || ''),
+        formaPago
+      };
+
+      const isEven = idx % 2 === 1;
+      let curX = marginX;
+      doc.setLineWidth(0.6);
+      doc.setDrawColor(...gridBorderColor);
+
+      cols.forEach(col => {
+        if (isEven) {
+          doc.setFillColor(242, 246, 252);
+        } else {
+          doc.setFillColor(255, 255, 255);
+        }
+        doc.rect(curX, y, col.width, rowHeight, 'FD');
+
+        doc.setFont('helvetica', col.key === 'monto' ? 'bold' : 'normal');
+        doc.setFontSize(8.8);
+        doc.setTextColor(16, 32, 58);
+        drawCellText(rowValues[col.key], curX, y, col.width, rowHeight, col.align);
+        curX += col.width;
+      });
+
+      y += rowHeight;
     });
+
+    // Fila final de Total estilo Excel
+    if (y + rowHeight > pageHeight - bottomMargin) {
+      doc.addPage();
+      y = 40;
+      drawTableHeader();
+    }
+
+    const labelSpanWidth = cols[0].width + cols[1].width;
+    doc.setLineWidth(0.8);
+    doc.setDrawColor(...gridBorderColor);
+    doc.setFillColor(227, 242, 253);
+
+    doc.rect(marginX, y, labelSpanWidth, rowHeight, 'FD');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(13, 71, 161);
+    drawCellText('TOTAL', marginX, y, labelSpanWidth, rowHeight, 'center');
+
+    const montoCol = cols[2];
+    const montoX = marginX + labelSpanWidth;
+    doc.rect(montoX, y, montoCol.width, rowHeight, 'FD');
+    drawCellText('$' + fmtMoney(payload.total), montoX, y, montoCol.width, rowHeight, 'right');
+
+    const restX = montoX + montoCol.width;
+    const restWidth = cols[3].width + cols[4].width;
+    doc.rect(restX, y, restWidth, rowHeight, 'FD');
+    drawCellText(payload.items.length + ' factura(s)', restX, y, restWidth, rowHeight, 'left');
 
     return doc;
   }
